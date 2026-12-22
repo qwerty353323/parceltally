@@ -1,0 +1,58 @@
+{
+  "order_id": "D-36",
+  "expected": [
+    { "line_id": "A", "units": 2 },
+    { "line_id": "B", "units": 2 },
+    { "line_id": "C", "units": 2 }
+  ],
+  "receipts": [
+    {
+      "id": "p1",
+      "order_id": "D-36",
+      "parcel_id": "P",
+      "revision": 1,
+      "complete": true,
+      "cancelled": false,
+      "items": [
+        { "line_id": "A", "units": 1 },
+        { "line_id": "B", "units": 1 },
+        { "line_id": "C", "units": 1 }
+      ]
+    },
+    {
+      "id": "ship",
+      "order_id": "D-36",
+      "parcel_id": "Q",
+      "revision": 3,
+      "complete": true,
+      "cancelled": false,
+      "items": [
+        { "line_id": "A", "units": 1 },
+        { "line_id": "B", "units": 1 },
+        { "line_id": "C", "units": 1 }
+      ]
+    },
+    {
+      "id": "copy",
+      "order_id": "D-36",
+      "parcel_id": "Q",
+      "revision": 3,
+      "complete": true,
+      "cancelled": false,
+      "items": [
+        { "line_id": "A", "units": 1 },
+        { "line_id": "B", "units": 1 },
+        { "line_id": "C", "units": 1 }
+      ]
+    },
+    {
+      "id": "void",
+      "order_id": "D-36",
+      "parcel_id": "Q",
+      "revision": 3,
+      "complete": true,
+      "cancelled": true,
+      "items": []
+    }
+  ]
+}

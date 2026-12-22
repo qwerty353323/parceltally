@@ -28,6 +28,25 @@ moon run example --target js
 
 `example/main.mbt` 是更小的两色例子：结果只有红 2 蓝 1 或红 1 蓝 2，不可能红蓝各 2。三色反例在 `reconcile_test.mbt` 的 “every line is independently attainable” 用例中。
 
+### 从 JSON 文件核对一单
+
+在仓库根目录先执行上面的 JS 发布构建，再任选一条命令（不需要 npm 安装依赖）：
+
+```sh
+node tools/audit.mjs --review --pretty samples/corrected.json
+node tools/audit.mjs --review --pretty samples/conflict.json
+node tools/audit.mjs --review --pretty samples/possible.json
+node --test tools/audit.test.mjs
+```
+
+| 样例 | 结果 | 进程退出码 |
+|---|---|---:|
+| [更正先到](samples/corrected.json) | 高版本的 2/2/2 生效，旧版不再计入 | 0 |
+| [总数相等](samples/conflict.json) | 每个候选都共 6 件，但没有 2/2/2 | 1 |
+| [一组能对上](samples/possible.json) | 发货与撤销存在同版争议，须复核 | 1 |
+
+输入为单个 UTF-8 JSON 对象，文件名 `-` 表示标准输入。不加 `--review` 时只输出原始报告。退出码 1 表示核对有效但有数量差异或未解决的冲突；2 表示无法得出结论，例如文件读取失败、非法编码、格式错误或超出计算边界。命令不改写文件，也不联网。
+
 ## 接口与约定
 
 - 包路径为 `qwerty353323/parceltally`（本地模块名，未发布）。入口 `reconcile(Batch) -> Result[Report, Problem]`；公开类型见 [pkg.generated.mbti](pkg.generated.mbti)。不会就地排序或改动输入。

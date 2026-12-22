@@ -60,32 +60,36 @@ fn normalize(
 }
 
 ///|
-/// The input to this step is ordered by receipt ID, never by arrival time.
+/// Traverse the sorted, active IDs of just this parcel. Normalized unit
+/// vectors are immutable until the index is discarded. Hashing is only a
+/// lookup aid: equality of the complete vector still defines a choice.
 fn parcel_choices(
   pid : String,
   revision : Int32,
   ids : Array[String],
   seen : Map[String, Snapshot],
-) -> Parcel {
+  budget : Int32,
+) -> Result[Parcel, Problem] {
+  if ids.length() == 1 {
+    let choice : Choice = { units: seen[ids[0]].units, sources: ids, }
+    return Ok({ parcel_id: pid, revision, choices: [choice], })
+  }
+  let positions : Map[Array[Int32], Int32] = Map([])
   let choices : Array[Choice] = []
   for id in ids {
-    let entry = seen[id]
-    if entry.parcel_id != pid || entry.revision != revision {
-      continue
-    }
-    let mut found = false
-    for choice in choices {
-      if choice.units == entry.units {
-        choice.sources.push(id)
-        found = true
-        break
+    let units = seen[id].units
+    match positions.get(units) {
+      Some(pos) => choices[pos].sources.push(id)
+      None => {
+        if choices.length() == budget {
+          return Err(TooManyScenarios)
+        }
+        positions[units] = choices.length()
+        choices.push({ units, sources: [id], })
       }
     }
-    if !found {
-      choices.push({ units: entry.units, sources: [id], })
-    }
   }
-  { parcel_id: pid, revision, choices, }
+  Ok({ parcel_id: pid, revision, choices, })
 }
 
 ///|
@@ -96,6 +100,18 @@ fn combine(parcels : Array[Parcel], n : Int32) -> Array[Scenario] {
     { totals: Array::make(n, 0), witness: [], },
   ]
   for parcel in parcels {
+    // Intermediate scenarios exclusively own their arrays. A fixed parcel
+    // cannot branch, so avoid copying every vector and growing witness.
+    if parcel.choices.length() == 1 {
+      let only = parcel.choices[0]
+      for state in current {
+        for i in 0..<n {
+          state.totals[i] += only.units[i]
+        }
+        state.witness.push(only.sources[0])
+      }
+      continue
+    }
     let next : Array[Scenario] = []
     for prev in current {
       for choice in parcel.choices {
@@ -196,10 +212,16 @@ pub fn reconcile(batch : Batch) -> Result[Report, Problem] {
   let ids = seen.keys().to_array()
   ids.sort()
   let superseded : Array[String] = []
+  let active : Map[String, Array[String]] = Map([])
   for id in ids {
     let entry = seen[id]
     if entry.revision < latest[entry.parcel_id] {
       superseded.push(id)
+    } else {
+      match active.get(entry.parcel_id) {
+        None => active[entry.parcel_id] = [id]
+        Some(group) => group.push(id)
+      }
     }
   }
   let pids = latest.keys().to_array()
@@ -207,11 +229,12 @@ pub fn reconcile(batch : Batch) -> Result[Report, Problem] {
   let parcels : Array[Parcel] = []
   let mut count = 1
   for pid in pids {
-    let parcel = parcel_choices(pid, latest[pid], ids, seen)
-    count *= parcel.choices.length()
-    if count > 256 {
-      return Err(TooManyScenarios)
+    let parcel = match
+      parcel_choices(pid, latest[pid], active[pid], seen, 256 / count) {
+      Err(e) => return Err(e)
+      Ok(value) => value
     }
+    count *= parcel.choices.length()
     parcels.push(parcel)
   }
   let scenarios = combine(parcels, lines.length())

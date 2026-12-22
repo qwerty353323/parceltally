@@ -12,6 +12,8 @@ pub fn decode(String) -> Result[@parceltally.Batch, DecodeFailure]
 
 pub fn review(String) -> String
 
+pub fn review_with_plan(String) -> String
+
 // Errors
 
 // Types and methods

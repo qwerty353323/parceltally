@@ -124,9 +124,24 @@ node --test tools/audit.test.mjs
 
 JS 端调用 `JSON.parse(review(text))` 可一次取得 `{report, blockers, support}`；`report` 与原 `audit` 的成功结果相同。格式错误返回 `{error:"BadSchema",path:"/…"}`，其他错误仍为 `{error:…}`，不返回部分报告。
 
+### 仓库要核实哪几种商品？
+
+`report.verification_plan()` 逐个检查同版有争议的包裹。它解决的是“怎样区分已有清单”，不是“哪份清单一定正确”。在上面的三色订单中，只问**包裹 Q 里的 A 有几件**，就能区分现有三份记录：
+
+| Q 内的 A | 对应的整份回执 | 加上 P 后 |
+|---:|---|---|
+| 0 | q-c | 1/2/3 |
+| 1 | q-a | 2/3/1 |
+| 2 | q-b | 3/1/2 |
+| 其他 | 没有对应回执 | 索取新的完整清单 |
+
+`questions` 指明要问的订单行，以及若省略该行会混淆的两个回执 ID。每个 `option.answers` 按问题顺序列出包裹内的数量；`option.sources` 保留所有同内容的来源。MoonBit 的 `plan.identify(answers)` 返回对应的回执 ID 或 `None`。即使找到候选，这里仍是整单冲突，不能推断实物或把回答当成新回执。
+
+从全部订单行开始，按行号逆序尝试去掉问题。如果投影后两份不同的清单无法区分，则留下该问题和这对证据。结果中的任意一问都不能再删，但不承诺问题总数是所有方案中最少的。每个包裹独立处理，不再展开跨包裹组合。JS 入口为 `JSON.parse(review_with_plan(text))`，它比 `review` 的成功响应多一个 `plan` 数组；没有争议时为空。
+
 ## 独立验证
 
-从仓库根目录执行 `moon build --target js --release --deny-warn`，再执行 `node tools/check-model.mjs`（Node 24，无 npm 依赖）。程序用原始行重算完整组合，与 `audit` 和 `review` 比对。它还检查阻塞集合是否无法同时满足、逐项删减后是否有真实回执作证，以及每份候选在完整匹配中的出现次数。没有匹配时，JSON 中省略 `matching_witness`。
+从仓库根目录执行 `moon build --target js --release --deny-warn`，再执行 `node tools/check-model.mjs`（Node 24，无 npm 依赖）。程序用原始行重算完整组合，与 `audit` 和 `review` 比对。它还检查阻塞集合是否无法同时满足、逐项删减后是否有真实回执作证，以及每份候选在完整匹配中的出现次数。另以原始明细独立重建每个核实问题的答案，检查所有候选能否互相区分、每一问是否都有不可省略的证据。没有匹配时，JSON 中省略 `matching_witness`。
 
 共 7,036 个输入：1,024 个小规模穷举、2,000 份固定种子样本及 4,000 次重排，加上 12 个边界和三行冲突变体。失败时打印可复现输入。全程只使用合成数据。
 

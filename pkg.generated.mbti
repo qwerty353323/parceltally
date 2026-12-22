@@ -125,6 +125,7 @@ pub struct Report {
 }
 pub fn Report::blocking_set(Self) -> Array[Blocker]
 pub fn Report::choice_support(Self) -> Array[ChoiceSupport]
+pub fn Report::verification_plan(Self) -> Array[VerificationPlan]
 
 #derive(Eq, @json.ToJson)
 pub struct Scenario {
@@ -147,6 +148,28 @@ pub(all) enum Verdict {
   Mismatch
   ConflictCanMatch
   ConflictCannotMatch
+}
+
+#derive(Eq, @json.ToJson)
+pub struct VerificationOption {
+  sources : Array[String]
+  answers : Array[Int32]
+}
+
+#derive(Eq, @json.ToJson)
+pub struct VerificationPlan {
+  parcel_id : String
+  revision : Int32
+  questions : Array[VerificationQuestion]
+  options : Array[VerificationOption]
+}
+pub fn VerificationPlan::identify(Self, Array[Int32]) -> Array[String]?
+
+#derive(Eq, @json.ToJson)
+pub struct VerificationQuestion {
+  line_id : String
+  left_source : String
+  right_source : String
 }
 
 // Type aliases

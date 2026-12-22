@@ -2,7 +2,7 @@
 // Reconstruct scenarios by receipt-ID products over raw rows, not by adding
 // the normalized vectors returned by MoonBit. Node 24, run after the JS build.
 import assert from 'node:assert/strict';
-import { audit, review } from '../_build/js/release/build/bridge/bridge.js';
+import { audit, review, review_with_plan } from '../_build/js/release/build/bridge/bridge.js';
 
 const compare = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 const sorted = xs => [...xs].sort(compare);
@@ -104,6 +104,33 @@ function validateReview(details, expected) {
   assert.deepEqual(support, wanted);
 }
 
+// Check the information content, not the library's column elimination order.
+// Rebuild projected quantities from the independent raw-row reference.
+// Every pair must be separated and every retained field must be necessary.
+function validatePlan(planned, details, expected) {
+  if ('error' in expected) return assert.deepEqual(planned, expected);
+  const { plan, ...same } = planned;
+  assert.deepEqual(same, details);
+  const disputed = expected.parcels.filter(p => p.choices.length > 1);
+  assert.deepEqual(plan.map(p => p.parcel_id), disputed.map(p => p.parcel_id));
+  for (const [i, p] of plan.entries()) {
+    const parcel = disputed[i];
+    assert.equal(p.revision, parcel.revision);
+    const columns = p.questions.map(q => expected.lines.indexOf(q.line_id));
+    assert(columns.every((x, j) => x >= 0 && (j === 0 || x > columns[j - 1])));
+    const rows = parcel.choices.map(c => ({
+      sources: c.sources, answers: columns.map(j => c.units[j])
+    }));
+    assert.deepEqual(p.options, rows);
+    assert.equal(new Set(rows.map(r => JSON.stringify(r.answers))).size, rows.length);
+    const answers = id => rows.find(r => r.sources[0] === id).answers;
+    for (const [j, q] of p.questions.entries()) {
+      const a = answers(q.left_source), b = answers(q.right_source);
+      assert(a.every((n, k) => (n !== b[k]) === (k === j)), 'question without a witness pair');
+    }
+  }
+}
+
 const seed = 0x12222026;
 let state = seed;
 function random(n) {
@@ -131,6 +158,8 @@ function check(batch, permute = false) {
     const details = JSON.parse(review(raw));
     assert.deepEqual(JSON.parse(audit(raw)), wanted);
     validateReview(details, wanted);
+    const planned = JSON.parse(review_with_plan(raw));
+    validatePlan(planned, details, wanted);
     checked++;
     const verdict = wanted.verdict ?? wanted.error;
     seen.set(verdict, (seen.get(verdict) ?? 0) + 1);
@@ -142,6 +171,7 @@ function check(batch, permute = false) {
       });
       assert.deepEqual(JSON.parse(audit(changed)), wanted);
       assert.deepEqual(JSON.parse(review(changed)), details);
+      assert.deepEqual(JSON.parse(review_with_plan(changed)), planned);
       checked++;
     }
   } catch (error) {
@@ -208,5 +238,5 @@ for (const key of ['Balanced', 'Mismatch', 'ConflictCanMatch', 'ConflictCannotMa
   assert(seen.get(key) > 0, 'missing outcome: ' + key);
 }
 assert.equal(checked, 7036);
-console.log('Model: ' + checked + ' reports with review certificates; 0 differences. Seed: 0x' + seed.toString(16));
+console.log('Model: ' + checked + ' reports with review certificates and parcel questions; 0 differences. Seed: 0x' + seed.toString(16));
 console.log('Base cases:', JSON.stringify(Object.fromEntries(seen)));

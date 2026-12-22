@@ -1,0 +1,73 @@
+name: ParcelTally CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: MoonBit · JS + Wasm-GC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install matching MoonBit and core archives
+        env:
+          MOON_HOME: ${{ runner.temp }}/moon
+          MOON_VERSION: '1.0.0-rc2%2Bca74ebe6d'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url=https://cli.moonbitlang.com
+          curl -fsSL --retry 3 "$url/binaries/$MOON_VERSION/moonbit-linux-x86_64.tar.gz" -o sdk.tar.gz
+          curl -fsSL --retry 3 "$url/cores/core-$MOON_VERSION.tar.gz" -o core.tar.gz
+          echo 'bfc70b6806cc3f4bee8a15ef5ead4b74f152982801168cee663de4cc77d2d4ca  sdk.tar.gz' | sha256sum -c -
+          echo '34512ac4ba2847b4c372424dd068baf82a862a7c103bedac259f5b977cff8b64  core.tar.gz' | sha256sum -c -
+          mkdir -p "$MOON_HOME/lib"
+          tar -xzf sdk.tar.gz -C "$MOON_HOME"
+          tar -xzf core.tar.gz -C "$MOON_HOME/lib"
+          chmod +x "$MOON_HOME"/bin/* "$MOON_HOME/bin/internal/tcc"
+          export PATH="$MOON_HOME/bin:$PATH"
+          echo "$MOON_HOME/bin" >> "$GITHUB_PATH"
+          echo "MOON_HOME=$MOON_HOME" >> "$GITHUB_ENV"
+          moon -C "$MOON_HOME/lib/core" bundle --warn-list -a --all
+          moon -C "$MOON_HOME/lib/core" bundle --warn-list -a --target wasm-gc --quiet
+          moon version --all
+          node --version
+
+      - name: Check formatting and committed public interfaces
+        run: |
+          moon fmt --check
+          moon info --target js
+          git diff --exit-code
+      - name: Type-check, build and run tests on both targets
+        run: |
+          for backend in js wasm-gc; do
+            moon check --target "$backend" --deny-warn
+            moon build --target "$backend" --release --deny-warn
+            moon test --target "$backend" --deny-warn
+          done
+      - name: Run the example and independent evidence oracle
+        run: |
+          moon run example --target js
+          node tools/check-model.mjs
+      - name: Exercise the CLI and build the offline demo
+        run: |
+          node --test tools/audit.test.mjs
+          node --check demo/app.mjs
+          node tools/build-demo.mjs
+          test -s _build/demo/index.html

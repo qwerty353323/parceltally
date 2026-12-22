@@ -19,6 +19,12 @@ pub(all) struct Batch {
 }
 
 #derive(Eq, @json.ToJson)
+pub struct Blocker {
+  line_id : String
+  witness : Array[String]
+}
+
+#derive(Eq, @json.ToJson)
 pub struct Choice {
   units : Array[Int32]
   sources : Array[String]
@@ -88,6 +94,7 @@ pub struct Report {
   replays : Int32
   verdict : Verdict
 }
+pub fn Report::blocking_set(Self) -> Array[Blocker]
 
 #derive(Eq, @json.ToJson)
 pub struct Scenario {

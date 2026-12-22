@@ -1,0 +1,10 @@
+import {
+  "moonbitlang/core/json",
+  "qwerty353323/parceltally" @tally,
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "js": { "format": "esm" } },
+)

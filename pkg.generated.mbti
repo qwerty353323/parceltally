@@ -1,0 +1,108 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "qwerty353323/parceltally"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn reconcile(Batch) -> Result[Report, Problem]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @json.FromJson, @json.ToJson)
+pub(all) struct Batch {
+  order_id : String
+  expected : Array[Item]
+  receipts : Array[Receipt]
+}
+
+#derive(Eq, @json.ToJson)
+pub struct Choice {
+  units : Array[Int32]
+  sources : Array[String]
+}
+
+#derive(Eq, @json.FromJson, @json.ToJson)
+pub(all) struct Item {
+  line_id : String
+  units : Int32
+}
+
+#derive(Eq, @json.ToJson)
+pub struct LineEvidence {
+  line_id : String
+  min_units : Int32
+  max_units : Int32
+  exact_in : Int32
+}
+
+#derive(Eq, @json.ToJson)
+pub struct Parcel {
+  parcel_id : String
+  revision : Int32
+  choices : Array[Choice]
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) enum Problem {
+  InvalidOrder
+  InvalidExpectedLine(String)
+  InvalidReceipt(String)
+  WrongOrder(String)
+  IncompleteSnapshot(String)
+  MissingRevision(String)
+  InvalidRevision(String)
+  UnknownLine(String, String)
+  RepeatedLine(String, String)
+  InvalidUnits(String, String)
+  ReusedReceiptId(String)
+  TooManyLines
+  TooManyReceipts
+  TooManyParcels
+  TooManyScenarios
+}
+
+#derive(Eq, @json.FromJson, @json.ToJson)
+pub(all) struct Receipt {
+  id : String
+  order_id : String
+  parcel_id : String
+  revision : Int32?
+  complete : Bool
+  cancelled : Bool
+  items : Array[Item]
+}
+
+#derive(Eq, @json.ToJson)
+pub struct Report {
+  order_id : String
+  lines : Array[String]
+  expected : Array[Int32]
+  parcels : Array[Parcel]
+  scenarios : Array[Scenario]
+  evidence : Array[LineEvidence]
+  joint_gap : Bool
+  superseded : Array[String]
+  replays : Int32
+  verdict : Verdict
+}
+
+#derive(Eq, @json.ToJson)
+pub struct Scenario {
+  totals : Array[Int32]
+  witness : Array[String]
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) enum Verdict {
+  Balanced
+  Mismatch
+  ConflictCanMatch
+  ConflictCannotMatch
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,6 @@
+import {
+  "moonbitlang/core/json",
+  "qwerty353323/parceltally" @tally,
+}
+
+pkgtype(kind: "executable")

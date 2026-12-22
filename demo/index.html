@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="light">
+<title>ParcelTally · 包裹清单核对</title>
+<style>/*__STYLE__*/</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <div class="brand">
+      <svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true" fill="none">
+        <path fill="#08765e" d="M16 0 31.2 8.2V25.7L16 34 .8 25.7V8.2Z"/>
+        <path d="m2 8.7 14 7.7L30 8.7M16 16.4V32M9 4.8l14.1 7.8v4.5" stroke="white" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="m5 19.5 3 3 4.7-5.6" stroke="#c7f692" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      ParcelTally
+    </div>
+    <span class="local"><i></i>离线运行<span> · 数据只在本机处理</span></span>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <div><h1>包裹清单核对</h1><p>每个包裹只选一份完整清单。总数对了，明细呢？</p></div>
+    <button class="primary" id="edit"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V2m-4 4 4-4 4 4M3 12v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg>导入或编辑 JSON</button>
+  </div>
+  <nav aria-label="选择样例" id="cases">
+    <button data-case="conflict" aria-pressed="true"><b>01</b><span><em>总数相同，</em>明细冲突</span></button>
+    <button data-case="possible" aria-pressed="false"><b>02</b><span>发货与撤销<em>并存</em></span></button>
+    <button data-case="corrected" aria-pressed="false"><b>03</b><span>新版更正<em>，旧版晚到</em></span></button>
+  </nav>
+  <section class="summary" id="summary" aria-live="polite">
+    <div>
+      <div class="eyebrow" id="outcome"></div>
+      <h2 id="headline">正在加载本地核对引擎…</h2>
+      <p id="reason"></p>
+    </div>
+    <div class="score"><span>完全匹配的组合</span><strong id="hits"></strong></div>
+  </section>
+  <section id="work">
+    <div class="meta"><span id="order"></span><button id="download" class="link" type="button">下载核对报告 ↓</button></div>
+    <div class="panes">
+      <section class="panel" aria-labelledby="comparison-heading">
+        <div class="panelhead"><h3 id="comparison-heading">逐行核对</h3><span id="pager"></span></div>
+        <div class="scroll" tabindex="0" aria-label="组合与订单的数量对照表"><table id="matrix"></table></div>
+        <div class="legend"><span><i></i>相符</span><span><i></i>多出</span><span><i></i>缺少</span><small>括号内为清单数量减去应发数量</small></div>
+        <div class="pages" id="pages" hidden><button id="prev">上一页</button><button id="next">下一页</button></div>
+      </section>
+      <section class="panel aside" aria-labelledby="proof-heading">
+        <h3 id="proof-heading">复核依据</h3>
+        <div id="proof"></div>
+        <div id="sources"></div>
+      </section>
+    </div>
+    <details><summary>查看原始核对结果 · JSON</summary><pre id="raw"></pre></details>
+  </section>
+  <noscript>需要启用浏览器 JavaScript 才能在本地核对。</noscript>
+  <footer>ParcelTally · MoonBit<span>只核对单据，不代表实物已经装箱或签收。</span></footer>
+</main>
+<dialog id="editor" aria-labelledby="edit-heading">
+  <form id="form">
+    <div class="panelhead"><h3 id="edit-heading">核对自己的订单</h3><button id="close" type="button" aria-label="关闭">×</button></div>
+    <p>粘贴一个完整批次，或选择 UTF-8 格式的 JSON 文件。不会上传或保存输入。</p>
+    <div class="filebar"><label class="upload" for="file">选择文件</label><input id="file" type="file" accept=".json,application/json"><span id="filename"></span></div>
+    <textarea id="input" aria-label="订单批次 JSON" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+    <p class="error" id="error" role="alert"></p>
+    <div class="actions"><button id="cancel" type="button">取消</button><button class="primary" id="run" type="submit">开始核对</button></div>
+  </form>
+</dialog>
+<script type="module">/*__APP__*/</script>
+</body>
+</html>

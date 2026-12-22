@@ -1,0 +1,29 @@
+// Generate one offline HTML file; no server, packages or external scripts.
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { review } from '../_build/js/release/build/bridge/bridge.js';
+
+const root = new URL('../', import.meta.url);
+const read = path => readFile(new URL(path, root), 'utf8');
+const expected = { conflict: 'ConflictCannotMatch', possible: 'ConflictCanMatch', corrected: 'Balanced' };
+const samples = {};
+for (const [name, verdict] of Object.entries(expected)) {
+  samples[name] = await read('samples/' + name + '.json');
+  assert.equal(JSON.parse(review(samples[name])).report?.verdict, verdict);
+}
+const binary = await readFile(new URL('_build/js/release/build/bridge/bridge.js', root));
+const engine = 'data:text/javascript;base64,' + binary.toString('base64');
+const app = (await read('demo/app.mjs'))
+  .replace('__ENGINE__', () => engine)
+  .replace('__FIXTURES__', () => JSON.stringify(samples).replaceAll('<', '\\u003c'));
+assert(!/<\/script/i.test(app));
+const readStyle = await read('demo/style.css');
+const html = (await read('demo/index.html'))
+  .replace('/*__STYLE__*/', () => readStyle)
+  .replace('/*__APP__*/', () => app);
+assert(!/__ENGINE__|__FIXTURES__|\/\*__(STYLE|APP)__\*\//.test(html));
+const output = new URL('_build/demo/index.html', root);
+await mkdir(new URL('.', output), { recursive: true });
+await writeFile(output, html, 'utf8');
+console.log('Offline demo:', fileURLToPath(output));

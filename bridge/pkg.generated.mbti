@@ -1,12 +1,24 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "qwerty353323/parceltally/bridge"
 
+import {
+  "qwerty353323/parceltally",
+}
+
 // Values
 pub fn audit(String) -> String
+
+pub fn decode(String) -> Result[@parceltally.Batch, DecodeFailure]
 
 // Errors
 
 // Types and methods
+#derive(Eq)
+pub(all) enum DecodeFailure {
+  InputTooLong
+  BadJson
+  BadSchema(String)
+}
 
 // Type aliases
 

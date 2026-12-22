@@ -10,6 +10,10 @@ pub fn audit(String) -> String
 
 pub fn decode(String) -> Result[@parceltally.Batch, DecodeFailure]
 
+pub fn decode_receipts(String) -> Result[Array[@parceltally.Receipt], DecodeFailure]
+
+pub fn preview_update(String, String) -> String
+
 pub fn review(String) -> String
 
 pub fn review_with_plan(String) -> String

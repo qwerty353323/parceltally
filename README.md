@@ -95,6 +95,23 @@ node --test tools/audit.test.mjs
 
 两次核对都必须有效，合计仍限 512 条回执。这里比较的是整批前后，并非逐条重放，也不保存或修改业务数据。若先前已超过组合上限，合入权威更正后可直接对合并批次调用 `reconcile`，不从无效的旧报告推导差异。
 
+### 从两个文件复现一次更正
+
+```sh
+node tools/audit.mjs --plan --pretty samples/conflict.json
+node tools/audit.mjs --append samples/incoming.json --pretty samples/conflict.json
+```
+
+第一条命令退出码为 1：三份清单都对不上整单。第二条以原批次为基准，追加 [一组新回执](samples/incoming.json)，退出码为 0。检查输出中的三个独立事实，而不只是最终数量：
+
+- `update.changes`：Q 从版本 3 升到 4，`fix` 取代 `q-a / q-b / q-c`，整单成为 2/2/2。
+- `update.historical`：晚到的版本 2 撤销单 `late` 没有覆盖更正。
+- `update.replays_added`：`fix` 重传了一次，不会多算一箱。
+
+`--append` 后面跟**回执数组**，最后一个参数是**原订单批次**。任一文件可用 `-` 从标准输入读取，但不可两者同时使用。两份输入各自受 524,288 个 UTF-16 码元上限约束，回执条数按合并后计算。
+
+JS 用 `JSON.parse(preview_update(priorText, incomingText))`。成功返回 `review_with_plan` 的新结果和 `update` 差异；只比较，不写入，不把多个订单拼接。格式错误的 `source` 是 `prior` 或 `incoming`；例如新回执第一行数量写成 `1e0`，路径是 `/0/items/0/units`。错单、回执编号被改用或超限等业务错误只返回 `error`，不返回部分报告。
+
 ### 计算边界
 
 每批最多 32 行、32 个包裹、512 条回执，一行最多 1,000,000 件，单行累计不超过 32,000,000。按各包裹去重后的候选数相乘，最多 256 个组合。超限返回 `TooManyScenarios`，不截断、不抽样。计算不需要联网、当前时钟或数据库。
@@ -142,6 +159,8 @@ JS 端调用 `JSON.parse(review(text))` 可一次取得 `{report, blockers, supp
 ## 独立验证
 
 从仓库根目录执行 `moon build --target js --release --deny-warn`，再执行 `node tools/check-model.mjs`（Node 24，无 npm 依赖）。程序用原始行重算完整组合，与 `audit` 和 `review` 比对。它还检查阻塞集合是否无法同时满足、逐项删减后是否有真实回执作证，以及每份候选在完整匹配中的出现次数。另以原始明细独立重建每个核实问题的答案，检查所有候选能否互相区分、每一问是否都有不可省略的证据。没有匹配时，JSON 中省略 `matching_witness`。
+
+另对 3,028 个原始样本分别在中间切分回执，独立重算追加前、追加后的有效来源和更正差异。
 
 共 7,036 个输入：1,024 个小规模穷举、2,000 份固定种子样本及 4,000 次重排，加上 12 个边界和三行冲突变体。失败时打印可复现输入。全程只使用合成数据。
 

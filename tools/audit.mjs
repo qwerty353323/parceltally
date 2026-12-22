@@ -1,22 +1,30 @@
 // File/stdin adapter only: keep JSON numbers and duplicate keys untouched.
 // Exit 0 = Balanced, 1 = valid but needs review, 2 = no usable report.
 import { createReadStream } from 'node:fs';
-import { audit, review } from '../_build/js/release/build/bridge/bridge.js';
+import { audit, review, review_with_plan, preview_update } from '../_build/js/release/build/bridge/bridge.js';
 
-const usage = 'node tools/audit.mjs [--review] [--pretty] [--] [FILE|-]';
+const usage = 'node tools/audit.mjs [--review | --plan] [--append RECEIPTS] [--pretty] [--] [FILE|-]';
 const limit = 524288;
 function options(args) {
   const opts = { details: false, pretty: false };
   let positional = false;
-  for (const arg of args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
     if (!positional && arg === '--') positional = true;
     else if (!positional && arg === '--review') opts.details = true;
+    else if (!positional && arg === '--plan') opts.plan = true;
+    else if (!positional && arg === '--append') {
+      const next = args[++i];
+      if (!next || opts.append !== undefined || (next.startsWith('-') && next !== '-')) return null;
+      opts.append = next;
+    }
     else if (!positional && arg === '--pretty') opts.pretty = true;
     else if (!positional && arg === '--help') return { help: true };
     else if (!positional && arg.startsWith('-') && arg !== '-') return null;
     else if (opts.file !== undefined) return null;
     else opts.file = arg;
   }
+  if (opts.append === '-' && (opts.file ?? '-') === '-') return null;
   return opts;
 }
 
@@ -43,25 +51,37 @@ async function main(args) {
   if (opts?.help) {
     console.log(usage);
     console.log('Read one UTF-8 batch; use --review for blockers and receipt support.');
+    console.log('--plan includes questions for disputed parcels. --append reads a separate receipt array and includes the plan and changes.');
+    console.log('Use - for stdin on at most one input. Neither file is changed.');
     console.log('Exit: 0 balanced; 1 mismatch or conflict; 2 invalid input or usage.');
     return;
   }
-  if (!opts || (opts.file === undefined && process.stdin.isTTY)) {
+  if (!opts || ((!opts.file || opts.file === '-' || opts.append === '-') && process.stdin.isTTY)) {
     console.error('Usage: ' + usage);
     process.exitCode = 2;
     return;
   }
-  let input;
+  const append = opts.append !== undefined;
+  let source = 'prior';
+  let prior, incoming;
   try {
-    input = await read(opts.file ?? '-');
+    prior = await read(opts.file ?? '-');
+    if (append && prior !== null) {
+      source = 'incoming';
+      incoming = await read(opts.append);
+    }
   } catch (error) {
     const code = error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA' ? 'InvalidUtf8' : 'ReadFailed';
-    return emit({ error: code }, opts.pretty, 2);
+    return emit(append ? { error: code, source } : { error: code }, opts.pretty, 2);
   }
-  if (input === null) return emit({ error: 'InputTooLong' }, opts.pretty, 2);
-  const result = JSON.parse((opts.details ? review : audit)(input));
+  if (prior === null || incoming === null) {
+    const error = 'InputTooLong';
+    return emit(append ? { error, source } : { error }, opts.pretty, 2);
+  }
+  const invoke = opts.plan ? review_with_plan : opts.details ? review : audit;
+  const result = JSON.parse(append ? preview_update(prior, incoming) : invoke(prior));
   if ('error' in result) return emit(result, opts.pretty, 2);
-  const report = opts.details ? result.report : result;
+  const report = result.report ?? result;
   emit(result, opts.pretty, report.verdict === 'Balanced' ? 0 : 1);
 }
 

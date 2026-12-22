@@ -2,7 +2,7 @@
 // Reconstruct scenarios by receipt-ID products over raw rows, not by adding
 // the normalized vectors returned by MoonBit. Node 24, run after the JS build.
 import assert from 'node:assert/strict';
-import { audit, review, review_with_plan } from '../_build/js/release/build/bridge/bridge.js';
+import { audit, review, review_with_plan, preview_update } from '../_build/js/release/build/bridge/bridge.js';
 
 const compare = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 const sorted = xs => [...xs].sort(compare);
@@ -131,6 +131,48 @@ function validatePlan(planned, details, expected) {
   }
 }
 
+// Compare a split delivery with independent full recomputation on each
+// side. Use set differences over active evidence, not arrival order.
+let updates = 0;
+function validateUpdate(batch, wanted, planned) {
+  const k = Math.floor(batch.receipts.length / 2);
+  const prior = { ...batch, receipts: batch.receipts.slice(0,k) };
+  const incoming = batch.receipts.slice(k);
+  const before = reference(prior);
+  const after = JSON.parse(preview_update(JSON.stringify(prior), JSON.stringify(incoming)));
+  if (before.error || wanted.error) {
+    assert.deepEqual(after, before.error ? before : wanted);
+  } else {
+    const { update, ...newReport } = after;
+    assert.deepEqual(newReport, planned);
+    const seenBefore = new Set(prior.receipts.map(r => r.id));
+    const active = p => sorted(p.choices.flatMap(c => c.sources));
+    const changes = [];
+    for (const p of wanted.parcels) {
+      const priorParcel = before.parcels.find(q => q.parcel_id === p.parcel_id);
+      const previous = priorParcel ? active(priorParcel) : [];
+      const latest = active(p);
+      const activated = latest.filter(id => !previous.includes(id));
+      const displaced = previous.filter(id => !latest.includes(id));
+      if (!activated.length && !displaced.length) continue;
+      const kind = !priorParcel ? 'NewParcel' : displaced.length ? 'HigherRevision'
+        : p.choices.some(c => c.sources.every(id => !seenBefore.has(id)))
+          ? 'MoreAlternatives' : 'Corroborated';
+      changes.push({
+        parcel_id:p.parcel_id, kind,
+        ...(priorParcel ? {previous_revision: priorParcel.revision} : {}),
+        revision:p.revision, activated, displaced
+      });
+    }
+    assert.deepEqual(update, {
+      before: before.verdict, changes,
+      historical: wanted.superseded.filter(id => !seenBefore.has(id)),
+      replays_added: wanted.replays - before.replays
+    });
+  }
+  updates++;
+}
+
 const seed = 0x12222026;
 let state = seed;
 function random(n) {
@@ -160,6 +202,7 @@ function check(batch, permute = false) {
     validateReview(details, wanted);
     const planned = JSON.parse(review_with_plan(raw));
     validatePlan(planned, details, wanted);
+    validateUpdate(batch, wanted, planned);
     checked++;
     const verdict = wanted.verdict ?? wanted.error;
     seen.set(verdict, (seen.get(verdict) ?? 0) + 1);
@@ -239,4 +282,6 @@ for (const key of ['Balanced', 'Mismatch', 'ConflictCanMatch', 'ConflictCannotMa
 }
 assert.equal(checked, 7036);
 console.log('Model: ' + checked + ' reports with review certificates and parcel questions; 0 differences. Seed: 0x' + seed.toString(16));
+assert.equal(updates, 3028);
+console.log('Update previews:', updates, 'independently checked splits; 0 differences.');
 console.log('Base cases:', JSON.stringify(Object.fromEntries(seen)));

@@ -66,3 +66,72 @@ test('usage is separate from machine-readable results', () => {
     assert.match(sub.stderr, /Usage:/);
   }
 });
+
+test('checklist mode does not change the original report or count copies as alternatives', () => {
+  const basic = report(1, ['--review', 'samples/conflict.json']);
+  const { plan, ...same } = report(1, ['--plan', 'samples/conflict.json']);
+  assert.deepEqual(same, basic);
+  assert.deepEqual(plan[0].questions.map(q => q.line_id), ['A']);
+  assert.deepEqual(plan[0].options.map(o => o.answers), [[1],[2],[0]]);
+  const copies = report(1, ['--plan', 'samples/possible.json']).plan;
+  assert.deepEqual(copies[0].options[0].sources, ['copy', 'ship']);
+  assert.deepEqual(report(0, ['--plan', 'samples/corrected.json']).plan, []);
+});
+
+test('append explains a correction, a late receipt and a replay in one atomic result', () => {
+  const base = fixture('conflict');
+  const dates = JSON.parse(fixture('incoming'));
+  const result = report(0, ['--pretty','--append','samples/incoming.json','samples/conflict.json']);
+  assert.deepEqual(result.update, {
+    before: 'ConflictCannotMatch',
+    changes: [{ parcel_id: 'Q', kind: 'HigherRevision', previous_revision: 3,
+      revision: 4, activated: ['fix'], displaced: ['q-a','q-b','q-c'] }],
+    historical: ['late'], replays_added: 1
+  });
+  assert.deepEqual(result.report.scenarios, [{totals:[2,2,2],witness:['p1','fix']}]);
+  assert.deepEqual(result.plan, []);
+  assert.deepEqual(report(0, ['--append','samples/incoming.json','-'],base),result);
+  assert.deepEqual(report(0, ['samples/conflict.json','--append','-'],JSON.stringify(dates.reverse())),result);
+  assert.equal(fixture('conflict'),base);
+  const empty = report(1, ['--append','-','samples/conflict.json'],'[]');
+  assert.equal(empty.update.replays_added,0);
+  assert.deepEqual(empty.update.changes,[]);
+  assert.equal(empty.report.verdict,'ConflictCannotMatch');
+});
+
+test('invalid append data never produces a partial report and identifies the input document', () => {
+  const args = ['--append','-','samples/conflict.json'];
+  for (const raw of ['[{"id":1,"id":1}]','[{"id":1,"\\u0069d":1}]','[']) {
+    assert.deepEqual(report(2,args,raw), {error:'BadJson',source:'incoming'});
+  }
+  assert.deepEqual(report(2,args,Buffer.from([0xff])), {error:'InvalidUtf8',source:'incoming'});
+  assert.deepEqual(report(2,args,' '.repeat(524289)), {error:'InputTooLong',source:'incoming'});
+  assert.deepEqual(report(2,args,fixture('incoming').replace('"units": 1','"units": 1e0')),
+    {error:'BadSchema',path:'/0/items/0/units',source:'incoming'});
+  assert.deepEqual(report(2,args,fixture('incoming').replace('"fix"','"q-a"')),
+    {error:['ReusedReceiptId','q-a']});
+  assert.deepEqual(report(2,['--append','samples/incoming.json','-'],'{}'),
+    {error:'BadSchema',path:'/order_id',source:'prior'});
+  assert.deepEqual(report(2,['--append','samples/missing.json','samples/conflict.json']),
+    {error:'ReadFailed',source:'incoming'});
+  for (const flags of [['--append'],['--append','-','-'],['--append','-'],['--append','--pretty'],
+    ['--append','a','--append','b','c']]) {
+    const sub = run(flags);
+    assert.equal(sub.status,2);
+    assert.equal(sub.stdout,'');
+    assert.match(sub.stderr,/Usage:/);
+  }
+});
+
+test('receipt and scenario limits apply to the merged evidence, never each half independently', () => {
+  const base = JSON.parse(fixture('conflict'));
+  const incoming = Array(512 - base.receipts.length).fill(base.receipts[0]);
+  const args = ['--append','-','samples/conflict.json'];
+  assert.equal(report(1,args,JSON.stringify(incoming)).update.replays_added,incoming.length);
+  assert.deepEqual(report(2,args,JSON.stringify([...incoming, incoming[0]])), {error:'TooManyReceipts'});
+  const events = Array.from({length:7},(_,i) => [
+    {...base.receipts[0], id:'a'+i, parcel_id:'X'+i},
+    {...base.receipts[0], id:'b'+i, parcel_id:'X'+i, cancelled:true, items:[]}
+  ]).flat();
+  assert.deepEqual(report(2,args,JSON.stringify(events)), {error:'TooManyScenarios'});
+});

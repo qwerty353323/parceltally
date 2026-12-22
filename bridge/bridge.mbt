@@ -71,11 +71,14 @@ fn schema_error(value : Json) -> String? {
   if check_items(root.get("expected"), "/expected") is Some(bad) {
     return Some(bad)
   }
-  guard root.get("receipts") is Some(Array(events)) else {
-    return Some("/receipts")
-  }
+  check_receipts(root.get("receipts"), "/receipts")
+}
+
+///|
+fn check_receipts(value : Json?, base : String) -> String? {
+  guard value is Some(Array(events)) else { return Some(base) }
   for i, event in events {
-    let path = "/receipts/\{i}"
+    let path = "\{base}/\{i}"
     guard event is Object(fields) else { return Some(path) }
     if check_keys(
         path,
@@ -97,9 +100,7 @@ fn schema_error(value : Json) -> String? {
 }
 
 ///|
-/// Decode a strict wire batch. Success is NOT a reconciliation result:
-/// call @tally.reconcile to validate order, identity and version semantics.
-pub fn decode(text : String) -> Result[@tally.Batch, DecodeFailure] {
+fn parse_document(text : String) -> Result[Json, DecodeFailure] {
   if text.length() > 524288 {
     return Err(InputTooLong)
   }
@@ -110,6 +111,17 @@ pub fn decode(text : String) -> Result[@tally.Batch, DecodeFailure] {
   ) catch {
     _ => return Err(BadJson)
   }
+  Ok(value)
+}
+
+///|
+/// Decode a strict wire batch. Success is NOT a reconciliation result:
+/// call @tally.reconcile to validate order, identity and version semantics.
+pub fn decode(text : String) -> Result[@tally.Batch, DecodeFailure] {
+  let value = match parse_document(text) {
+    Err(e) => return Err(e)
+    Ok(v) => v
+  }
   if schema_error(value) is Some(path) {
     return Err(BadSchema(path))
   }
@@ -117,4 +129,24 @@ pub fn decode(text : String) -> Result[@tally.Batch, DecodeFailure] {
     @json.JsonDecodeError((path, _)) => return Err(BadSchema(path.to_string()))
   }
   Ok(batch)
+}
+
+///|
+/// A separate UTF-8 document can now be validated without concatenating it
+/// with the prior batch or losing duplicate keys by parsing it in JavaScript.
+/// Quantities and line/parcel identities are still checked by the core.
+pub fn decode_receipts(
+  text : String,
+) -> Result[Array[@tally.Receipt], DecodeFailure] {
+  let value = match parse_document(text) {
+    Err(e) => return Err(e)
+    Ok(v) => v
+  }
+  if check_receipts(Some(value), "") is Some(path) {
+    return Err(BadSchema(path))
+  }
+  let rows : Array[@tally.Receipt] = @json.from_json(value) catch {
+    @json.JsonDecodeError((path, _)) => return Err(BadSchema(path.to_string()))
+  }
+  Ok(rows)
 }

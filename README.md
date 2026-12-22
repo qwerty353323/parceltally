@@ -93,6 +93,12 @@ moon run example --target js
 
 JS 端调用 `JSON.parse(review(text))` 可一次取得 `{report, blockers, support}`；`report` 与原 `audit` 的成功结果相同。格式错误返回 `{error:"BadSchema",path:"/…"}`，其他错误仍为 `{error:…}`，不返回部分报告。
 
+## 独立验证
+
+从仓库根目录执行 `moon build --target js --release --deny-warn`，再执行 `node tools/check-model.mjs`（Node 24，无 npm 依赖）。程序用原始行重算完整组合，与 `audit` 和 `review` 比对。它还检查阻塞集合是否无法同时满足、逐项删减后是否有真实回执作证，以及每份候选在完整匹配中的出现次数。没有匹配时，JSON 中省略 `matching_witness`。
+
+共 7,036 个输入：1,024 个小规模穷举、2,000 份固定种子样本及 4,000 次重排，加上 12 个边界和三行冲突变体。失败时打印可复现输入。全程只使用合成数据。
+
 ## 状态
 
 AI 辅助生成并经本地自动测试的技术原型。没有接入实际仓库，尚未对外发布、选择开源许可证或提交赛事。演示均为合成数据。正式维护者仍须自行审阅假设、了解测试和决定发布范围。

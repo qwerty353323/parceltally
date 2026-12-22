@@ -116,3 +116,37 @@ textarea{width:100%;height:40vh;font:14px/1.55 var(--mono);border:1px solid #bbc
  .cell{padding:3px;min-width:45px}.cell small{font-size:10px}
  footer{align-items:flex-start;flex-direction:column;gap:4px}form{padding:17px}
 }
+
+.tools,.change-head,.change-row,.ask-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tools button:not(.link),#undo{padding:6px 12px}
+.tools #tryFix{background:var(--green);color:white;border-color:var(--green)}
+.tools #tryFix:hover{background:#024e40}
+.changes{padding:16px 21px;margin-top:16px;border-color:#b8dfca;background:#f1faf5;overflow-wrap:anywhere}
+.change-head{justify-content:space-between;margin-bottom:7px}
+.flag{display:inline-block;margin-right:10px;padding:2px 8px;border-radius:6px;background:#d6efe0;color:var(--green);font-weight:700;font-size:13px}
+.change-row{font-size:14px;padding:7px 0;gap:6px 20px}
+#changeList{max-height:200px;overflow:auto}
+.changes p{margin-top:4px;color:#315d4e}
+#questions{padding:16px 21px;border-top:1px solid var(--edge);overflow-wrap:anywhere}
+#questions h4{font-size:16px;margin:0 0 4px}
+#questions details{box-shadow:none;margin-top:12px}
+#questions summary{padding:9px 13px;color:var(--ink);background:#f7faf7;border-radius:10px}
+.question-body{padding:8px 13px 12px}
+.ask-row{gap:8px 16px}
+.ask-row label{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--ink);flex-wrap:wrap;max-width:100%}
+.ask-row select{border:1px solid #b4c9c1;border-radius:7px;background:white;color:var(--ink);font:inherit;padding:6px 10px;min-width:108px}
+#questions .answer{color:var(--green);font-size:14px;margin-top:8px}
+#questions .why{margin-top:5px;border:none;background:none}
+#questions .why summary{padding:2px 0;color:var(--muted);font-weight:500;background:none}
+#questions .why p{padding-top:4px}
+@media(max-width:900px){
+ .meta{flex-wrap:wrap;gap:8px}
+}
+@media(max-width:680px){
+ .tools{gap:6px 10px;width:100%;justify-content:flex-start}
+ .tools button:not(.link),#undo{padding:6px 8px}
+ .tools button,.tools .link{font-size:13px}
+ .changes,#questions{padding:13px 14px}
+ .change-head{gap:6px}
+ .change-row{align-items:flex-start;flex-direction:column;gap:1px}
+}

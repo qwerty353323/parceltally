@@ -25,7 +25,7 @@
 <main class="wrap">
   <div class="intro">
     <div><h1>包裹清单核对</h1><p>每个包裹只选一份完整清单。总数对了，明细呢？</p></div>
-    <button class="primary" id="edit"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V2m-4 4 4-4 4 4M3 12v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg>导入或编辑 JSON</button>
+    <button class="primary" id="edit"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V2m-4 4 4-4 4 4M3 12v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg><span id="editText">导入或编辑 JSON</span></button>
   </div>
   <nav aria-label="选择样例" id="cases">
     <button data-case="conflict" aria-pressed="true"><b>01</b><span><em>总数相同，</em>明细冲突</span></button>
@@ -41,13 +41,30 @@
     <div class="score"><span>完全匹配的组合</span><strong id="hits"></strong></div>
   </section>
   <section id="work">
-    <div class="meta"><span id="order"></span><button id="download" class="link" type="button">下载核对报告 ↓</button></div>
+    <section id="changes" class="panel changes" aria-label="更正预览" hidden>
+      <div class="change-head">
+        <div><span class="flag">仅预览</span><b id="transition"></b></div>
+        <button id="undo" type="button">返回原单</button>
+      </div>
+      <div id="changeList"></div>
+      <p id="late"></p>
+      <p id="replays"></p>
+    </section>
+    <div class="meta">
+      <span id="order"></span>
+      <div class="tools">
+        <button type="button" id="tryFix">试一笔更正</button>
+        <button type="button" id="append">追加回执…</button>
+        <button id="download" class="link" type="button">下载核对报告 ↓</button>
+      </div>
+    </div>
     <div class="panes">
       <section class="panel" aria-labelledby="comparison-heading">
         <div class="panelhead"><h3 id="comparison-heading">逐行核对</h3><span id="pager"></span></div>
         <div class="scroll" tabindex="0" aria-label="组合与订单的数量对照表"><table id="matrix"></table></div>
         <div class="legend"><span><i></i>相符</span><span><i></i>多出</span><span><i></i>缺少</span><small>括号内为清单数量减去应发数量</small></div>
         <div class="pages" id="pages" hidden><button id="prev">上一页</button><button id="next">下一页</button></div>
+        <section id="questions" aria-label="仓库复核问题" hidden></section>
       </section>
       <section class="panel aside" aria-labelledby="proof-heading">
         <h3 id="proof-heading">复核依据</h3>
@@ -63,7 +80,7 @@
 <dialog id="editor" aria-labelledby="edit-heading">
   <form id="form">
     <div class="panelhead"><h3 id="edit-heading">核对自己的订单</h3><button id="close" type="button" aria-label="关闭">×</button></div>
-    <p>粘贴一个完整批次，或选择 UTF-8 格式的 JSON 文件。不会上传或保存输入。</p>
+    <p id="instructions">粘贴一个完整批次，或选择 UTF-8 格式的 JSON 文件。不会上传或保存输入。</p>
     <div class="filebar"><label class="upload" for="file">选择文件</label><input id="file" type="file" accept=".json,application/json"><span id="filename"></span></div>
     <textarea id="input" aria-label="订单批次 JSON" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
     <p class="error" id="error" role="alert"></p>

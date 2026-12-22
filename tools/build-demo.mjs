@@ -2,7 +2,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { review } from '../_build/js/release/build/bridge/bridge.js';
+import { review_with_plan, preview_update } from '../_build/js/release/build/bridge/bridge.js';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
@@ -10,8 +10,17 @@ const expected = { conflict: 'ConflictCannotMatch', possible: 'ConflictCanMatch'
 const samples = {};
 for (const [name, verdict] of Object.entries(expected)) {
   samples[name] = await read('samples/' + name + '.json');
-  assert.equal(JSON.parse(review(samples[name])).report?.verdict, verdict);
+  assert.equal(JSON.parse(review_with_plan(samples[name])).report?.verdict, verdict);
 }
+samples.incoming = await read('samples/incoming.json');
+const plan = JSON.parse(review_with_plan(samples.conflict)).plan;
+assert.deepEqual(plan[0].questions.map(x => x.line_id), ['A']);
+const preview = JSON.parse(preview_update(samples.conflict, samples.incoming));
+assert.equal(preview.report.verdict, expected.corrected);
+assert.deepEqual(preview.report.scenarios[0].totals, [2,2,2]);
+assert.deepEqual(preview.update.changes[0].displaced, ['q-a','q-b','q-c']);
+assert.deepEqual(preview.update.historical, ['late']);
+assert.equal(preview.update.replays_added, 1);
 const binary = await readFile(new URL('_build/js/release/build/bridge/bridge.js', root));
 const engine = 'data:text/javascript;base64,' + binary.toString('base64');
 const app = (await read('demo/app.mjs'))

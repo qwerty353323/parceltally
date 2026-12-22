@@ -1,4 +1,4 @@
-import { review } from '__ENGINE__';
+import { review_with_plan, preview_update } from '__ENGINE__';
 const samples = __FIXTURES__;
 const $ = id => document.getElementById(id);
 const empty = id => { const parent = $(id); parent.replaceChildren(); return parent; };
@@ -37,7 +37,8 @@ const problems = {
 };
 const sum = rows => rows.reduce((n, x) => n + x, 0);
 const ids = witness => witness.length ? witness.join(' + ') : '无回执';
-let current, rawInput, page = 0, fileRequest = 0;
+let current, original, rawInput, incoming, editingAppend = false;
+let page = 0, fileRequest = 0;
 const pageSize = 8;
 
 function renderTable() {
@@ -110,8 +111,85 @@ function renderProof() {
   if (report.replays) add(sources, 'p', '同一回执重复投递 ' + report.replays + ' 次，未重复计入。');
 }
 
-function render(result, input, sample) {
-  rawInput = input;
+// Only compare answers against the already projected, whole options from
+// MoonBit. Never feed an interview answer back as a new receipt.
+function renderQuestions() {
+  const box = empty('questions');
+  box.hidden = !current.plan.length;
+  if (box.hidden) return;
+  add(box, 'h4', '到仓库复核，先问什么？');
+  add(box, 'p', '只填这个包裹的数量，不填整单合计。回答只区分已有记录，不更改核对结果。');
+  for (const [i, plan] of current.plan.entries()) {
+    const part = add(box, 'details');
+    part.open = i === 0;
+    add(part, 'summary', '包裹 ' + plan.parcel_id + ' · 版本 ' + plan.revision +
+      '  ·  ' + plan.options.length + ' 份候选');
+    const form = add(part, 'div', undefined, 'question-body');
+    const feedback = add(form, 'p', undefined, 'answer');
+    feedback.setAttribute('role', 'status');
+    const fields = add(form, 'div', undefined, 'ask-row');
+    const selectors = plan.questions.map((question, col) => {
+      const label = add(fields, 'label');
+      add(label, 'span', question.line_id + ' 有几件？');
+      const select = add(label, 'select');
+      add(select, 'option', '请选择').value = '';
+      const numbers = [...new Set(plan.options.map(o => o.answers[col]))];
+      for (const n of numbers.sort((a,b) => a - b)) add(select, 'option', n + ' 件').value = String(n);
+      add(select, 'option', '其他数量').value = 'other';
+      return select;
+    });
+    feedback.before(fields);
+    function identify() {
+      const matches = plan.options.filter(option => selectors.every((s, j) =>
+        !s.value || s.value === String(option.answers[j])));
+      const complete = selectors.every(s => s.value !== '');
+      if (!matches.length) {
+        feedback.textContent = '没有对应清单。请向来源方索取新的完整回执。';
+      } else if (!complete) {
+        feedback.textContent = '还有 ' + matches.length + ' 份候选。请核实上面列出的数量。';
+      } else {
+        feedback.textContent = '对应回执：' + matches[0].sources.join(' / ') + '。请继续核实完整清单。';
+      }
+    }
+    for (const field of selectors) field.onchange = identify;
+    identify();
+    const why = add(form, 'details', undefined, 'why');
+    add(why, 'summary', '为什么问这 ' + plan.questions.length + ' 项？');
+    for (const q of plan.questions) {
+      add(why, 'p', '不问 ' + q.line_id + '，其余问题无法区分 ' +
+        q.left_source + ' 和 ' + q.right_source + '。');
+    }
+  }
+}
+
+const changeNames = {
+  NewParcel: '新增包裹', HigherRevision: '版本更新',
+  MoreAlternatives: '新增同版分歧', Corroborated: '同内容新增佐证'
+};
+
+function renderChanges(sample) {
+  const u = current.update;
+  $('changes').hidden = !u;
+  $('tryFix').hidden = !!u || sample !== 'conflict';
+  $('append').textContent = u ? '改预览回执…' : '追加回执…';
+  $('editText').textContent = u ? '编辑原订单' : '导入或编辑 JSON';
+  const list = empty('changeList');
+  if (!u) return;
+  $('transition').textContent = titles[u.before][0] + ' → ' + titles[current.report.verdict][0];
+  if (!u.changes.length) add(list, 'p', '生效的清单没有变化。');
+  for (const c of u.changes) {
+    const row = add(list, 'div', undefined, 'change-row');
+    const version = c.previous_revision && c.previous_revision !== c.revision
+      ? c.previous_revision + ' → ' + c.revision : String(c.revision);
+    add(row, 'b', '包裹 ' + c.parcel_id + ' · ' + changeNames[c.kind] + ' · 版本 ' + version);
+    add(row, 'span', '新生效：' + c.activated.join('、'));
+    if (c.displaced.length) add(row, 'span', '被取代：' + c.displaced.join('、'));
+  }
+  $('late').textContent = u.historical.length ? '本次收到的旧版（不计入）：' + u.historical.join('、') : '';
+  $('replays').textContent = '新增重复投递 ' + u.replays_added + ' 次，不重复计数。每次预览都从原单开始。';
+}
+
+function render(result, sample) {
   current = result;
   page = 0;
   const r = result.report;
@@ -131,19 +209,29 @@ function render(result, input, sample) {
   $('raw').textContent = JSON.stringify(result, null, 2);
   renderTable();
   renderProof();
+  renderQuestions();
+  renderChanges(sample);
 }
 
-function evaluate(raw, sample) {
-  // Never parse and re-encode input in JS. That would lose duplicate keys
-  // and could round non-integers before the strict MoonBit decoder sees them.
-  const result = JSON.parse(review(raw));
+function evaluate(raw, sample, append = false) {
+  // Preserve duplicate keys and unrounded numbers in both documents.
+  const result = JSON.parse(append ? preview_update(rawInput, raw) : review_with_plan(raw));
   if ('error' in result) {
     const [code, ...values] = Array.isArray(result.error) ? result.error : [result.error];
     const detail = result.path !== undefined ? ' ' + (result.path || '根节点') : values.join(' / ');
-    $('error').textContent = (problems[code] ?? code) + detail;
+    const source = result.source === 'incoming' ? '追加回执：' : result.source === 'prior' ? '原订单：' : '';
+    $('error').textContent = source + (problems[code] ?? code) + detail;
     return false;
   }
-  render(result, raw, sample);
+  if (append) {
+    incoming = raw;
+    render(result, original.sample);
+  } else {
+    rawInput = raw;
+    incoming = '';
+    original = { result, sample };
+    render(result, sample);
+  }
   return true;
 }
 
@@ -152,16 +240,33 @@ for (const button of $('cases').querySelectorAll('button')) {
 }
 $('prev').onclick = () => { page--; renderTable(); };
 $('next').onclick = () => { page++; renderTable(); };
-$('edit').onclick = () => {
+$('undo').onclick = () => {
+  incoming = '';
+  render(original.result, original.sample);
+  $('append').focus({ preventScroll: true });
+};
+$('tryFix').onclick = () => {
+  if (evaluate(samples.incoming, undefined, true)) $('undo').focus({ preventScroll: true });
+};
+function openEditor(append) {
   fileRequest++;
+  editingAppend = append;
+  $('edit-heading').textContent = append ? '追加完整回执 · 仅预览' : '核对自己的订单';
+  $('instructions').textContent = append
+    ? '粘贴或选择一个回执数组，不是整张订单。始终与原单比较，不覆盖、不累加。'
+    : '粘贴一个完整批次，或选择 UTF-8 格式的 JSON 文件。不会上传或保存输入。';
+  $('input').setAttribute('aria-label', append ? '追加回执 JSON 数组' : '订单批次 JSON');
+  $('run').textContent = append ? '预览变化' : '开始核对';
   $('run').disabled = false;
-  $('input').value = rawInput;
+  $('input').value = append ? incoming || (original.sample === 'conflict' ? samples.incoming : '[]') : rawInput;
   $('file').value = '';
   $('filename').textContent = '';
   $('error').textContent = '';
   $('editor').showModal();
   $('input').focus();
-};
+}
+$('edit').onclick = () => openEditor(false);
+$('append').onclick = () => openEditor(true);
 $('close').onclick = $('cancel').onclick = () => $('editor').close();
 $('input').oninput = () => {
   fileRequest++;
@@ -196,13 +301,13 @@ $('file').onchange = async () => {
 };
 $('form').onsubmit = e => {
   e.preventDefault();
-  if (evaluate($('input').value)) $('editor').close();
+  if (evaluate($('input').value, undefined, editingAppend)) $('editor').close();
 };
 $('download').onclick = () => {
   const url = URL.createObjectURL(new Blob([$('raw').textContent + '\n'], {type: 'application/json'}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'parceltally-review.json';
+  link.download = current.update ? 'parceltally-preview.json' : 'parceltally-review.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };

@@ -71,3 +71,12 @@ jobs:
           node --check demo/app.mjs
           node tools/build-demo.mjs
           test -s _build/demo/index.html
+      - name: Test the archived module from a clean README consumer
+        run: python3 .github/scripts/check_package.py
+      - name: Publish the offline demo as a workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ParcelTally-offline
+          path: _build/demo/index.html
+          if-no-files-found: error
+          retention-days: 30

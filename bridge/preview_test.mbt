@@ -115,3 +115,51 @@ test "appending nothing preserves the previous report and adds no changes" {
     ),
   )
 }
+
+///|
+test "wrong collection types point at the container, not a nonexistent index" {
+  let expected =
+    #|{"order_id":"D","expected":{},"receipts":[]}
+  let receipts =
+    #|{"order_id":"D","expected":[],"receipts":null}
+  let items =
+    #|[{"id":"r","order_id":"D","parcel_id":"Q","revision":1,"complete":true,"cancelled":false,"items":{}}]
+  assert_true(@bridge.decode(expected) == Err(BadSchema("/expected")))
+  assert_true(@bridge.decode(receipts) == Err(BadSchema("/receipts")))
+  assert_true(@bridge.decode_receipts(items) == Err(BadSchema("/0/items")))
+}
+
+///|
+test "a non-object row points to the row rather than the whole batch" {
+  let raw =
+    #|{"order_id":"D","expected":[{"line_id":"L","units":1},null],"receipts":[]}
+  assert_true(@bridge.decode(raw) == Err(BadSchema("/expected/1")))
+  let items = incoming_document("1").replace_all(
+    old=(
+      #|{"line_id":"L","units":1}
+    ),
+    new="false",
+  )
+  assert_true(@bridge.decode_receipts(items) == Err(BadSchema("/0/items/0")))
+}
+
+///|
+test "failed updates do not leak a valid-looking partial result from either document" {
+  let too_long = " ".repeat(524289)
+  let cases = [
+    ("{", "[]", "prior", "BadJson"),
+    (prior_batch(), "[", "incoming", "BadJson"),
+    (too_long, "[]", "prior", "InputTooLong"),
+    (prior_batch(), too_long, "incoming", "InputTooLong"),
+  ]
+  for row in cases {
+    let (prior, incoming, source, code) = row
+    let expected : Json = {
+      "source": @json.to_json(source),
+      "error": @json.to_json(code),
+    }
+    assert_true(
+      @json.parse(@bridge.preview_update(prior, incoming)) == expected,
+    )
+  }
+}

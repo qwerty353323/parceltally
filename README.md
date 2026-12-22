@@ -4,6 +4,14 @@ ParcelTally 是一个 MoonBit 核对库。输入一张订单和一批**完整包
 
 [![ParcelTally CI](https://github.com/qwerty353323/parceltally/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/qwerty353323/parceltally/actions/workflows/ci.yml)
 
+## 不装开发环境，先试一次核对
+
+登录 GitHub，打开 [Actions 运行列表](https://github.com/qwerty353323/parceltally/actions/workflows/ci.yml)，选最近一次成功的 `main` 构建，在页面底部 **Artifacts** 下载 `ParcelTally-offline`，解压后双击 `index.html`。构建产物保留 30 天，超过期限可按下文从源码生成。
+
+1. 打开第一份样例，三种装箱方案都满 6 件，却没有一种符合所有订单行。
+2. 选择包裹 Q 的 A 有 1 件。页面能定位回执 q-a，但订单并不会因此通过。
+3. 点「试一笔更正」。看 Q 的新版本如何消除冲突、旧版和重传为何没多算；点「返回原单」即可比较。
+
 ## 为什么不能把每行分别挑到对为止
 
 订单要 A、B、C 各 2 件。P 的清单是 (1, 1, 1)。Q 的版本 3 有三个互斥的完整快照：
@@ -15,6 +23,71 @@ ParcelTally 是一个 MoonBit 核对库。输入一张订单和一批**完整包
 | q-c | 0 / 1 / 2 | 1 / 2 / 3 | 6 | B |
 
 总数始终是 6，每一行都能单独找到正好 2 件的证据，但没有一次完整选择能得到 (2, 2, 2)。结果为 `ConflictCannotMatch`，`joint_gap=true`。不能把三张单据各挑一行拼成一张从未出现过的清单。若同一来源给出 Q 的新权威版本 4 = (1, 1, 1)，旧分歧才被覆盖。
+
+## 在自己的 MoonBit 项目里调用
+
+有两种试用方式：直接克隆本仓库按下一节运行；或在独立模块中引入本库。仓库的 CI 会真正在新模块中编译运行下面这段代码，使用本次 `moon package` 生成的归档，不从当前源码目录导入。
+
+- 本地验证：在仓库根目录执行 `python3 .github/scripts/check_package.py`（Python 3.10+、MoonBit、Node.js 24），不需要登录。
+- 从 [Mooncakes](https://mooncakes.io/docs/qwerty353323/parceltally) 安装：在自己的模块下执行 `moon add qwerty353323/parceltally@0.1.0`。
+
+新建目录 `trial`，写入以下两个文件，在模块根目录执行 `moon run trial --target js`。
+
+**trial/moon.pkg**
+
+```moonbit
+import {
+  "moonbitlang/core/json",
+  "qwerty353323/parceltally" @tally,
+}
+
+pkgtype(kind: "executable")
+```
+
+**trial/main.mbt**
+
+```moonbit
+///|
+fn receipt(id : String, version : Int, n : Int) -> @tally.Receipt {
+  {
+    id,
+    order_id: "D",
+    parcel_id: "Q",
+    revision: Some(version),
+    complete: true,
+    cancelled: false,
+    items: [{ line_id: "A", units: n }],
+  }
+}
+
+///|
+fn main {
+  let prior : @tally.Batch = {
+    order_id: "D",
+    expected: [{ line_id: "A", units: 2 }],
+    receipts: [receipt("a", 3, 1), receipt("b", 3, 2)],
+  }
+  let original = @tally.reconcile(prior).unwrap()
+  println(@json.to_json(original.verdict).stringify())
+  let plan = original.verification_plan()[0]
+  println(plan.questions[0].line_id)
+  let fix = receipt("c", 4, 2)
+  let updated = @tally.reconcile_update(prior, [fix, fix]).unwrap()
+  println(@json.to_json(updated.report.verdict).stringify())
+  println(updated.replays_added)
+}
+```
+
+**预期输出**
+
+```text
+"ConflictCanMatch"
+A
+"Balanced"
+1
+```
+
+一份旧回执单独看刚好符合订单，但同版还有另一份，所以第一步仍有争议。新版本替代旧版后才明确相符，重复的 `c` 只计一次。以上数据固定且有效，故使用 `unwrap()`；实际处理用户输入时请像 [example/main.mbt](example/main.mbt) 一样处理 `Err` 分支。
 
 ## 运行
 
@@ -63,7 +136,7 @@ node --test tools/audit.test.mjs
 
 ## 接口与约定
 
-- 包路径为 `qwerty353323/parceltally`（本地模块名，未发布）。入口 `reconcile(Batch) -> Result[Report, Problem]`；公开类型见 [pkg.generated.mbti](pkg.generated.mbti)。不会就地排序或改动输入。
+- 包路径为 `qwerty353323/parceltally`。入口 `reconcile(Batch) -> Result[Report, Problem]`；公开类型见 [pkg.generated.mbti](pkg.generated.mbti)。不会就地排序或改动输入。
 - 每批一个 `order_id`。用订单行 ID，不用可重复出现的 SKU。订单行与快照行都不能重复，数量必须是正整数。标识符不转小写、不去零、不自动修剪空白，长 1–128 个 UTF-16 码元。
 - `Receipt.id` 是回执身份，`parcel_id` 是稳定的包裹身份。相同回执 ID 必须在规范化后完全一致；内容变化直接报错。同包裹的同版同内容即使 ID 不同也只计一次，所有来源保留在 `Choice.sources`。
 - `complete=true` 由调用方确认。非撤销清单至少有一行，未列出的订单行视为 0；撤销必须明确标为 `cancelled=true` 且清单为空。不能把补发增量、局部更新或缺列记录当成完整快照。
@@ -168,10 +241,16 @@ JS 端调用 `JSON.parse(review(text))` 可一次取得 `{report, blockers, supp
 
 ## 持续集成
 
-[GitHub Actions](.github/workflows/ci.yml) 在主分支推送和向主分支发起 PR 时检查格式、公开接口、JS 与 Wasm-GC 构建和测试，再运行示例、差分验证和命令行测试，最后打包离线演示。工作流只需要读取仓库，不发布包，也不读取业务数据。
+[GitHub Actions](.github/workflows/ci.yml) 在主分支推送和向主分支发起 PR 时检查格式、公开接口、JS 与 Wasm-GC 构建和测试，再运行示例、差分验证和命令行测试，最后运行归档安装示例并提供离线演示下载。工作流对源码仓库只有读取权限，不向 Mooncakes 发包，也不读取业务数据。
 
 本地变更接口后先执行 `moon info --target js`，核对差异，再把相应的 `pkg.generated.mbti` 一起提交。构建产物位于 `_build/`，不要上传。Linux 工作流固定了配套的编译器和 core 归档，升级时要同时调整版本与两份校验值。
 
+## 工程取舍与版本记录
+
+- **核对粒度**：若以总件数或单行上下界判定，上述样例会被误放行。0.1.0 以一份完整快照为最小选择单位，报告保留组合及来源，超出组合上限直接报错。
+- **版本与更正**：以版本号而非到达顺序确定有效回执。同版本分歧保留，重复投递不累加。追加预览不写回原单，调用方可在采纳前检查差异。
+- **现场复核**：从争议包裹的候选明细生成区分问题；排除某份清单不等于确认已正确发货。核对库、命令行与离线页共享同一套 MoonBit 规则。
+
 ## 状态与限制
 
-本项目使用 AI 辅助开发和测试，演示使用合成数据，尚未接入真实仓储系统。源代码已公开，尚未发布到 Mooncakes，开源许可证待选。报告依赖调用者提供的完整快照、稳定的行号和可比较的版本号，不能替代现场核实。
+本项目使用 AI 辅助开发和测试，演示使用合成数据，尚未接入真实仓储系统。本项目为非移植实现，源码采用 [MIT](LICENSE) 许可证；仅依赖 MoonBit core。报告依赖调用者提供的完整快照、稳定的行号和可比较的版本号，不能替代现场核实。

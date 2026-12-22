@@ -8,6 +8,8 @@ import {
 // Values
 pub fn reconcile(Batch) -> Result[Report, Problem]
 
+pub fn reconcile_update(Batch, Array[Receipt]) -> Result[Update, Problem]
+
 // Errors
 
 // Types and methods
@@ -22,6 +24,14 @@ pub(all) struct Batch {
 pub struct Blocker {
   line_id : String
   witness : Array[String]
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) enum ChangeKind {
+  NewParcel
+  HigherRevision
+  MoreAlternatives
+  Corroborated
 }
 
 #derive(Eq, @json.ToJson)
@@ -58,6 +68,16 @@ pub struct Parcel {
   parcel_id : String
   revision : Int32
   choices : Array[Choice]
+}
+
+#derive(Eq, @json.ToJson)
+pub struct ParcelChange {
+  parcel_id : String
+  kind : ChangeKind
+  previous_revision : Int32?
+  revision : Int32
+  activated : Array[String]
+  displaced : Array[String]
 }
 
 #derive(Eq, @json.ToJson)
@@ -110,6 +130,15 @@ pub fn Report::choice_support(Self) -> Array[ChoiceSupport]
 pub struct Scenario {
   totals : Array[Int32]
   witness : Array[String]
+}
+
+#derive(Eq, @json.ToJson)
+pub struct Update {
+  before : Verdict
+  report : Report
+  changes : Array[ParcelChange]
+  historical : Array[String]
+  replays_added : Int32
 }
 
 #derive(Eq, @json.ToJson)

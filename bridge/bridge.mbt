@@ -118,22 +118,3 @@ pub fn decode(text : String) -> Result[@tally.Batch, DecodeFailure] {
   }
   Ok(batch)
 }
-
-///|
-/// Backwards-compatible wire response. Use decode() for field locations.
-#export_name("audit")
-pub fn audit(text : String) -> String {
-  let batch = match decode(text) {
-    Err(InputTooLong) => return "{\"error\":\"InputTooLong\"}"
-    Err(BadJson) => return "{\"error\":\"BadJson\"}"
-    Err(BadSchema(_)) => return "{\"error\":\"BadSchema\"}"
-    Ok(batch) => batch
-  }
-  match @tally.reconcile(batch) {
-    Ok(report) => @json.to_json(report).stringify()
-    Err(problem) => {
-      let result : Json = { "error": @json.to_json(problem) }
-      result.stringify()
-    }
-  }
-}

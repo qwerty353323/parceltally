@@ -30,6 +30,15 @@ pub struct Choice {
   sources : Array[String]
 }
 
+#derive(Eq, @json.ToJson)
+pub struct ChoiceSupport {
+  parcel_id : String
+  revision : Int32
+  sources : Array[String]
+  exact_in : Int32
+  matching_witness : Array[String]?
+}
+
 #derive(Eq, @json.FromJson, @json.ToJson)
 pub(all) struct Item {
   line_id : String
@@ -95,6 +104,7 @@ pub struct Report {
   verdict : Verdict
 }
 pub fn Report::blocking_set(Self) -> Array[Blocker]
+pub fn Report::choice_support(Self) -> Array[ChoiceSupport]
 
 #derive(Eq, @json.ToJson)
 pub struct Scenario {

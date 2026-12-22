@@ -10,6 +10,8 @@ pub fn audit(String) -> String
 
 pub fn decode(String) -> Result[@parceltally.Batch, DecodeFailure]
 
+pub fn review(String) -> String
+
 // Errors
 
 // Types and methods

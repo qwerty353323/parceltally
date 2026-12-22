@@ -77,6 +77,12 @@ moon run example --target js
 
 在 MoonBit 中可以单独使用 `@bridge.decode(text)` 做格式检查。比如第二行数量写成 `1e0` 时会返回 `Err(BadSchema("/expected/1/units"))`。位置按 JSON Pointer 表示，数组从 0 开始，空字符串表示根节点。原来的 `audit(text)` 仍只返回错误码。能解码不代表订单合法，还需要调用 `reconcile`。
 
+### 有多个候选时，先核实哪张清单？
+
+`report.choice_support()` 只列出最高版仍有争议的包裹。每组 `sources` 是内容相同的回执，`exact_in` 是选用这组清单后能使**整单**吻合的组合数；不等于上面逐行统计的 `LineEvidence.exact_in`。如果有解，`matching_witness` 给出一组完整回执。0 表示这组清单和当前证据无法共同满足订单，不证明它就是错的。不要据此自动删单或发货。
+
+JS 端调用 `JSON.parse(review(text))` 可一次取得 `{report, blockers, support}`；`report` 与原 `audit` 的成功结果相同。格式错误返回 `{error:"BadSchema",path:"/…"}`，其他错误仍为 `{error:…}`，不返回部分报告。
+
 ## 状态
 
 AI 辅助生成并经本地自动测试的技术原型。没有接入实际仓库，尚未对外发布、选择开源许可证或提交赛事。演示均为合成数据。正式维护者仍须自行审阅假设、了解测试和决定发布范围。

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { audit, review, review_with_plan, preview_update } from '../_build/js/release/build/bridge/bridge.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -58,7 +59,10 @@ test('read errors, invalid encoding and size limits yield no partial answer', ()
 });
 
 test('usage is separate from machine-readable results', () => {
-  assert.equal(run(['--help']).status, 0);
+  const help = run(['--help']);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /^Usage: /);
+  assert.match(help.stdout, /--append implies --plan/);
   for (const args of [['--unknown'], ['a', 'b']]) {
     const sub = run(args);
     assert.equal(sub.status, 2);
@@ -134,4 +138,33 @@ test('receipt and scenario limits apply to the merged evidence, never each half 
     {...base.receipts[0], id:'b'+i, parcel_id:'X'+i, cancelled:true, items:[]}
   ]).flat();
   assert.deepEqual(report(2,args,JSON.stringify(events)), {error:'TooManyScenarios'});
+});
+
+test('a raw unpaired JS surrogate is invalid in either document, never repaired into another ID', () => {
+  const prior = fixture('conflict');
+  const incoming = fixture('incoming');
+  for (const invalid of ['\ud800', '\udfff', '\ud800\ud800', '\udc00\ud800']) {
+    // Interpolate directly: JSON.stringify would escape the malformed code units.
+    const bad = prior.replaceAll('D-36', invalid);
+    for (const entry of [audit, review, review_with_plan]) {
+      assert.deepEqual(JSON.parse(entry(bad)), { error: 'BadJson' });
+    }
+    assert.deepEqual(JSON.parse(preview_update(bad, incoming)), { error: 'BadJson', source: 'prior' });
+    assert.deepEqual(JSON.parse(preview_update(prior, incoming.replaceAll('D-36', invalid))),
+      { error: 'BadJson', source: 'incoming' });
+  }
+  assert.deepEqual(JSON.parse(audit(' '.repeat(524288) + '\ud800')), { error: 'InputTooLong' });
+  for (const id of ['🚲', '\ufffd', 'A\u00a0B', '\\ud83d\\udeb2']) {
+    assert.equal(JSON.parse(audit(prior.replaceAll('D-36', id))).order_id, JSON.parse('"' + id + '"'));
+  }
+});
+
+test('only the UTF-8 file boundary removes one BOM; append already returns the plan', () => {
+  const args = ['--append', '-', 'samples/conflict.json'];
+  const incoming = fixture('incoming');
+  const expected = report(0, args, incoming);
+  assert.deepEqual(report(0, ['--review', ...args], '\ufeff' + incoming), expected);
+  assert.deepEqual(report(0, ['--plan', ...args], incoming), expected);
+  assert.deepEqual(report(2, args, '\ufeff\ufeff' + incoming), { error: 'BadJson', source: 'incoming' });
+  assert.deepEqual(report(2, args, Buffer.from([0xed, 0xa0, 0x80])), { error: 'InvalidUtf8', source: 'incoming' });
 });

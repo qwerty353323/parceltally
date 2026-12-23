@@ -46,3 +46,19 @@ test "the textual size cap is inclusive" {
   assert_true(@bridge.decode(padded) is Ok(_))
   assert_true(@bridge.decode(padded + " ") == Err(InputTooLong))
 }
+
+///|
+test "strict documents do not silently trim a BOM or accept unpaired escapes" {
+  let raw =
+    #|{"order_id":"D","expected":[],"receipts":[]}
+  assert_true(@bridge.decode("\uFEFF" + raw) == Err(BadJson))
+  assert_true(@bridge.decode_receipts("\uFEFF[]") == Err(BadJson))
+  for escape in ["\\ud800", "\\udfff"] {
+    let invalid =
+      $|{"order_id":"\{escape}","expected":[],"receipts":[]}
+    assert_true(@bridge.decode(invalid) == Err(BadJson))
+  }
+  let pair =
+    #|{"order_id":"\uD83D\uDEB2","expected":[],"receipts":[]}
+  assert_true(@bridge.decode(pair).unwrap().order_id == "🚲")
+}

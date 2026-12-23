@@ -116,3 +116,58 @@ test "resource limits and safe upper bound on summed quantities" {
   events.push(both("other", "other", 1))
   assert_true(@parceltally.reconcile(order(events)) == Err(TooManyParcels))
 }
+
+///|
+test "reject Unicode whitespace at either edge of each identity, not inside" {
+  let r = both("ok", "P", 1)
+  let b = order([r])
+  for
+    ws in [
+      " ", "\t", "\u000b", "\u000c", "\u0085", "\u00a0", "\u1680", "\u2007", "\u2028",
+      "\u2029", "\u202f", "\u205f", "\u3000",
+    ] {
+    for bad in [ws + "D", "D" + ws] {
+      let same = { ..r, order_id: bad, }
+      assert_true(
+        @parceltally.reconcile({ ..b, order_id: bad, receipts: [same], }) ==
+        Err(InvalidOrder),
+      )
+      assert_true(
+        @parceltally.reconcile({ ..b, expected: [item(bad, 1)], }) ==
+        Err(InvalidExpectedLine(bad)),
+      )
+      assert_true(
+        @parceltally.reconcile(order([{ ..r, id: bad, }])) ==
+        Err(InvalidReceipt(bad)),
+      )
+      assert_true(
+        @parceltally.reconcile(order([{ ..r, parcel_id: bad, }])) ==
+        Err(InvalidReceipt("ok")),
+      )
+    }
+    let inside = "A" + ws + "B"
+    let result = @parceltally.reconcile(
+      order([both(inside, "P", 1), both("AB", "Q", 1)]),
+    ).unwrap()
+    assert_true(result.verdict == Balanced)
+  }
+}
+
+///|
+test "identifiers count UTF-16 code units, not code points or bytes" {
+  let pair = "🚲"
+  let limit = pair.repeat(64)
+  let b = order([both(limit, pair, 1), both("X", "Q", 1)])
+  let result = @parceltally.reconcile(b).unwrap()
+  assert_true(result.verdict == Balanced)
+  assert_true(result.parcels.any(p => p.choices[0].sources == [limit]))
+  let too_long = limit + "0"
+  assert_true(
+    @parceltally.reconcile(order([both(too_long, "P", 1)])) ==
+    Err(InvalidReceipt(too_long)),
+  )
+  assert_true(
+    @parceltally.reconcile(order([both("0" + pair.repeat(63), "P", 1)]))
+    is Ok(_),
+  )
+}

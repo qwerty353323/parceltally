@@ -8,7 +8,21 @@ priv struct Snapshot {
 
 ///|
 fn valid_id(id : String) -> Bool {
-  !id.is_empty() && id.length() <= 128 && id.trim().length() == id.length()
+  // Never normalize an ID: distinct source records must remain distinct.
+  let n = id.length()
+  if n == 0 || n > 128 {
+    return false
+  }
+  let mut offset = 0
+  while offset < n {
+    guard id.get_char(offset) is Some(c) else { return false }
+    let next = offset + c.utf16_len()
+    if (offset == 0 || next == n) && c.is_whitespace() {
+      return false
+    }
+    offset = next
+  }
+  true
 }
 
 ///|

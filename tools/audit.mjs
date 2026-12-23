@@ -49,9 +49,9 @@ function emit(result, pretty, code) {
 async function main(args) {
   const opts = options(args);
   if (opts?.help) {
-    console.log(usage);
+    console.log('Usage: ' + usage);
     console.log('Read one UTF-8 batch; use --review for blockers and receipt support.');
-    console.log('--plan includes questions for disputed parcels. --append reads a separate receipt array and includes the plan and changes.');
+    console.log('--plan includes the review and questions for disputed parcels. --append implies --plan and adds changes from a separate receipt array.');
     console.log('Use - for stdin on at most one input. Neither file is changed.');
     console.log('Exit: 0 balanced; 1 mismatch or conflict; 2 invalid input or usage.');
     return;

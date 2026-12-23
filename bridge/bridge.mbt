@@ -104,6 +104,22 @@ fn parse_document(text : String) -> Result[Json, DecodeFailure] {
   if text.length() > 524288 {
     return Err(InputTooLong)
   }
+  // A JS caller can pass raw lone surrogates, unlike a strict UTF-8 reader.
+  // Reject them before decoding keys or values. JSON escapes are checked by
+  // the parser itself. Preserve the input-size error's precedence.
+  let mut i = 0
+  while i < text.length() {
+    if text[i].is_surrogate() {
+      if !text[i].is_leading_surrogate() ||
+        i + 1 == text.length() ||
+        !text[i + 1].is_trailing_surrogate() {
+        return Err(BadJson)
+      }
+      i = i + 2
+    } else {
+      i = i + 1
+    }
+  }
   let value = @json.parse(
     text,
     reject_duplicate_keys=true,

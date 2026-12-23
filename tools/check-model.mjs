@@ -134,8 +134,7 @@ function validatePlan(planned, details, expected) {
 // Compare a split delivery with independent full recomputation on each
 // side. Use set differences over active evidence, not arrival order.
 let updates = 0;
-function validateUpdate(batch, wanted, planned) {
-  const k = Math.floor(batch.receipts.length / 2);
+function validateUpdate(batch, wanted, planned, k = Math.floor(batch.receipts.length / 2)) {
   const prior = { ...batch, receipts: batch.receipts.slice(0,k) };
   const incoming = batch.receipts.slice(k);
   const before = reference(prior);
@@ -285,3 +284,44 @@ console.log('Model: ' + checked + ' reports with review certificates and parcel 
 assert.equal(updates, 3028);
 console.log('Update previews:', updates, 'independently checked splits; 0 differences.');
 console.log('Base cases:', JSON.stringify(Object.fromEntries(seen)));
+
+// One successful final report can mask incorrect changes in earlier updates.
+// Check every prefix, including a final replay, against the raw-row oracle.
+function* orders(rows) {
+  if (!rows.length) { yield []; return; }
+  for (const [i, r] of rows.entries()) {
+    for (const tail of orders(rows.toSpliced(i, 1))) yield [r, ...tail];
+  }
+}
+const stream = [
+  event('old', 'P', 1, [row('A', 4)]),
+  event('pack', 'P', 2, [row('A', 1)]),
+  event('cancel', 'P', 2, []),
+  event('fix', 'P', 3, [row('A', 2)]),
+  event('other', 'Q', 1, [row('A', 1)])
+];
+const initialUpdates = updates;
+let streams = 0;
+for (const sequence of orders(stream)) {
+  const batch = { order_id: 'D', expected: [row('A', 3)], receipts: [] };
+  for (const receipt of [...sequence, sequence[0]]) {
+    batch.receipts.push(receipt);
+    const raw = JSON.stringify(batch);
+    try {
+      const wanted = reference(batch);
+      const details = JSON.parse(review(raw));
+      validateReview(details, wanted);
+      const planned = JSON.parse(review_with_plan(raw));
+      validatePlan(planned, details, wanted);
+      validateUpdate(batch, wanted, planned, batch.receipts.length - 1);
+    } catch (err) {
+      console.error('Failing receipt prefix:', raw);
+      throw err;
+    }
+  }
+  assert.equal(reference(batch).verdict, 'Balanced');
+  streams++;
+}
+assert.equal(streams, 120);
+assert.equal(updates - initialUpdates, 720);
+console.log('Sequential updates:', updates - initialUpdates, 'prefixes across', streams, 'arrival orders; 0 differences.');

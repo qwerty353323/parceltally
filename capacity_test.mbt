@@ -46,3 +46,30 @@ test "fixed suffix parcels do not share mutable totals or witnesses across branc
   assert_true(r.scenarios[1].witness[1] == "s1")
   assert_true(r.parcels[1].choices[0].units == [1, 1])
 }
+
+///|
+test "three independent choice sets just below the limit have one joint match" {
+  let receipts : Array[@parceltally.Receipt] = []
+  for count in [3, 5, 17] {
+    let parcel = "P\{count}"
+    for i in 0..<count {
+      receipts.push(snap("\{parcel}:\{i}", parcel, 1, [item("A", i + 1)]))
+    }
+  }
+  let batch = { ..order(receipts), expected: [item("A", 3)], }
+  let r = @parceltally.reconcile(batch).unwrap()
+  assert_eq(r.scenarios.length(), 255)
+  assert_eq(r.evidence[0].exact_in, 1)
+  assert_true(r.verdict == ConflictCanMatch)
+  // Another attestation does not add a choice; a distinct one must fail
+  // atomically instead of truncating the product to the first 256 results.
+  let copy = snap("copy", "P17", 1, [item("A", 17)])
+  let corroborated = @parceltally.reconcile_update(batch, [copy]).unwrap()
+  assert_eq(corroborated.report.scenarios.length(), 255)
+  assert_true(corroborated.changes[0].kind == Corroborated)
+  let extra = snap("extra", "P17", 1, [item("A", 18)])
+  assert_true(
+    @parceltally.reconcile_update(batch, [copy, extra]) == Err(TooManyScenarios),
+  )
+  assert_true(@parceltally.reconcile(batch) == Ok(r))
+}

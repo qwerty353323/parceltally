@@ -91,7 +91,7 @@ A
 
 ## 运行
 
-本地验证使用 moon 0.1.20261207、moonc v1.0.0-rc2+ca74ebe6d、Node.js 24。仅依赖 MoonBit core。先准备与工具链匹配的 core。
+本仓库的 CI 使用 `moonc v1.0.0-rc3+59b6157b9` 和 Node.js 24。请安装对应版本的 MoonBit 工具链和 core，用 `moonc -v` 核对编译器版本。
 
 ```sh
 moon fmt --check

@@ -27,7 +27,7 @@ jobs:
       - name: Install matching MoonBit and core archives
         env:
           MOON_HOME: ${{ runner.temp }}/moon
-          MOON_VERSION: '1.0.0-rc2%2Bca74ebe6d'
+          MOON_VERSION: '1.0.0-rc3%2B59b6157b9'
         shell: bash
         run: |
           set -euo pipefail
@@ -35,8 +35,8 @@ jobs:
           url=https://cli.moonbitlang.com
           curl -fsSL --retry 3 "$url/binaries/$MOON_VERSION/moonbit-linux-x86_64.tar.gz" -o sdk.tar.gz
           curl -fsSL --retry 3 "$url/cores/core-$MOON_VERSION.tar.gz" -o core.tar.gz
-          echo 'bfc70b6806cc3f4bee8a15ef5ead4b74f152982801168cee663de4cc77d2d4ca  sdk.tar.gz' | sha256sum -c -
-          echo '34512ac4ba2847b4c372424dd068baf82a862a7c103bedac259f5b977cff8b64  core.tar.gz' | sha256sum -c -
+          echo '578dae6dfa7abb5d2a3e7c5072457daeacfeb0ae025623a987a576d43cc10e74  sdk.tar.gz' | sha256sum -c -
+          echo '29b5deb23d0deee17dfac59f71a68e74df41d5c6fc3a94a8029a50404c88c5e8  core.tar.gz' | sha256sum -c -
           mkdir -p "$MOON_HOME/lib"
           tar -xzf sdk.tar.gz -C "$MOON_HOME"
           tar -xzf core.tar.gz -C "$MOON_HOME/lib"
@@ -46,6 +46,9 @@ jobs:
           echo "MOON_HOME=$MOON_HOME" >> "$GITHUB_ENV"
           moon -C "$MOON_HOME/lib/core" bundle --warn-list -a --all
           moon -C "$MOON_HOME/lib/core" bundle --warn-list -a --target wasm-gc --quiet
+          compiler="$(moonc -v 2>&1)"
+          echo "$compiler"
+          test "${compiler%% *}" = "v${MOON_VERSION//%2B/+}"
           moon version --all
           node --version
 

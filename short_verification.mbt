@@ -96,34 +96,46 @@ fn shorter_lines(parcel : Parcel, bound : Int32) -> UInt32 {
   } else {
     (bound - 1).min(4)
   }
-  // With this line fixed, even the best remaining questions must be
-  // able to encode all choices. Saturate the product to avoid overflow.
-  let mut rest = 1
-  for _ in 1..<limit {
-    rest = (rest * largest).min(rows.length())
-  }
-  let mut usable = 0U
-  for j, count in counts {
-    if count * rest >= rows.length() {
-      usable = usable | (1U << j)
-    }
-  }
-  if usable == 0U {
-    return 0U
-  }
+  // At size d, fixing one answer leaves at most largest^(d-1)
+  // possible answer tuples. Recompute the bound for each size: a line
+  // that cannot help at size d may participate at size d+1.
   let pairs : Array[UInt32] = []
-  for b in 1..<rows.length() {
-    for a in 0..<b {
-      let mut mask = 0U
-      for j, value in rows[a].units {
-        if value != rows[b].units[j] {
-          mask = mask | (1U << j)
+  let mut rest = 1
+  for size in 2..<=limit {
+    rest = (rest * largest).min(rows.length())
+    let mut usable = 0U
+    for j, count in counts {
+      if count * rest >= rows.length() {
+        usable = usable | (1U << j)
+      }
+    }
+    let available = usable.popcnt()
+    if available < size {
+      continue
+    }
+    if available == size {
+      // Only one possible tuple. The bound alone cannot prove that it
+      // works: the quantities on different lines can be correlated.
+      let keep = Array::makei(width, i => (usable & (1U << i)) != 0U)
+      if indistinguishable(parcel, keep) is None {
+        return usable
+      }
+      continue
+    }
+    // Only materialize pair masks if there is a choice to search.
+    if pairs.is_empty() {
+      for b in 1..<rows.length() {
+        for a in 0..<b {
+          let mut mask = 0U
+          for j, value in rows[a].units {
+            if value != rows[b].units[j] {
+              mask = mask | (1U << j)
+            }
+          }
+          pairs.push(mask)
         }
       }
-      pairs.push(mask)
     }
-  }
-  for size in 2..<=limit {
     let hit = question_cover(pairs, pairs.length(), usable, size)
     if hit != 0U {
       return hit

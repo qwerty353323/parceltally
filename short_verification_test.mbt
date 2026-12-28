@@ -221,3 +221,44 @@ test "count the minimum independently for all subsets of eight small manifests" 
     }
   }
 }
+
+///|
+test "a full product of answer counts can hide a collision" {
+  // Neither of the last two questions sees bit 3. Their four values
+  // each give a capacity of 16 tuples, but only 8 tuples actually occur.
+  // Reconsider the two-valued questions when the budget grows to three.
+  let r = grid_report(
+    Array::makei(16, i => {
+      [i & 1, (i >> 1) & 1, (i >> 2) & 1, (i >> 3) & 1, i & 3, (i >> 1) & 3]
+    }),
+  )
+  assert_true(r.verification_plan()[0].questions.length() == 4)
+  let p = r.short_verification_plan()[0]
+  assert_true(p.questions.map(q => q.line_id) == ["L100", "L103", "L105"])
+  for i in 0..<16 {
+    let answers = [i & 1, (i >> 3) & 1, (i >> 1) & 3]
+    assert_true(p.identify(answers) == Some(["r\{i+100}"]))
+  }
+}
+
+///|
+test "the sole four-question tuple fails if two different receipts project alike" {
+  // Four base-four digits with one overlapping bit and one missing bit.
+  // The 4-question search must fall back to the exact original witnesses.
+  let r = grid_report(
+    Array::makei(256, i => {
+      Array::makei(32, j => {
+        if j < 28 {
+          (i >> (j % 8)) & 1
+        } else if j == 31 {
+          (i >> 5) & 3
+        } else {
+          (i >> (2 * (j - 28))) & 3
+        }
+      })
+    }),
+  )
+  let p = r.verification_plan()
+  assert_true(p[0].questions.length() == 8)
+  assert_true(r.short_verification_plan() == p)
+}

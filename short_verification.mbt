@@ -54,8 +54,8 @@ fn question_cover(
 
 ///|
 /// Zero means keep the old plan, including its exact witnesses on ties.
-fn shorter_lines(parcel : Parcel, bound : Int32) -> UInt32 {
-  if bound <= 1 {
+fn shorter_lines(parcel : Parcel, bound : Int32, budget : Int32?) -> UInt32 {
+  if bound <= 1 || budget == Some(0) {
     return 0U
   }
   let rows = parcel.choices
@@ -63,7 +63,6 @@ fn shorter_lines(parcel : Parcel, bound : Int32) -> UInt32 {
   let width = rows[0].units.length()
   let counts = Array::make(width, 0)
   let mut varying = 0
-  let mut largest = 0
   for j in 0..<width {
     // Renaming quantities preserves which pairs they distinguish. Only
     // the earliest line of an identical partition can win a new tie.
@@ -83,7 +82,6 @@ fn shorter_lines(parcel : Parcel, bound : Int32) -> UInt32 {
       if !patterns.contains(pattern) {
         patterns[pattern] = true
         counts[j] = n
-        largest = largest.max(n)
       }
     }
   }
@@ -91,18 +89,28 @@ fn shorter_lines(parcel : Parcel, bound : Int32) -> UInt32 {
     // Reverse deletion already kept every distinct useful partition.
     return 0U
   }
-  let limit = if rows.length() <= 8 || varying <= 8 {
-    bound - 1
-  } else {
-    (bound - 1).min(4)
+  let limit = match budget {
+    Some(cap) => (bound - 1).min(cap)
+    None =>
+      if rows.length() <= 8 || varying <= 8 {
+        bound - 1
+      } else {
+        (bound - 1).min(4)
+      }
   }
-  // At size d, fixing one answer leaves at most largest^(d-1)
-  // possible answer tuples. Recompute the bound for each size: a line
-  // that cannot help at size d may participate at size d+1.
+  if limit < 2 {
+    return 0U
+  }
+  // At size d, the remaining d-1 questions cannot encode more
+  // tuples than the product of the d-1 largest partition sizes.
+  // This upper bound may count the chosen line again. That makes
+  // it conservative; actual uniqueness is still checked below.
+  let ranked = counts.copy()
+  ranked.sort()
   let pairs : Array[UInt32] = []
   let mut rest = 1
   for size in 2..<=limit {
-    rest = (rest * largest).min(rows.length())
+    rest = (rest * ranked[width + 1 - size]).min(rows.length())
     let mut usable = 0U
     for j, count in counts {
       if count * rest >= rows.length() {
@@ -153,6 +161,43 @@ fn shorter_lines(parcel : Parcel, bound : Int32) -> UInt32 {
 pub fn Report::short_verification_plan(
   self : Report,
 ) -> Array[VerificationPlan] {
+  self.search_verification_plans(None)
+}
+
+///|
+/// A fixed checklist budget per disputed parcel, not the whole order.
+/// An over-budget result names the first parcel that cannot fit.
+#derive(Eq, @json.ToJson)
+pub(all) enum VerificationLimit {
+  InvalidQuestionLimit(Int32)
+  OverQuestionLimit(String)
+}
+
+///|
+/// Return shortest fixed checklists if every disputed parcel can be
+/// distinguished within max_per_parcel (0..=5). No partial plans.
+/// A tied default checklist retains its original witnesses.
+pub fn Report::verification_plan_within(
+  self : Report,
+  max_per_parcel~ : Int32,
+) -> Result[Array[VerificationPlan], VerificationLimit] {
+  if max_per_parcel < 0 || max_per_parcel > 5 {
+    return Err(InvalidQuestionLimit(max_per_parcel))
+  }
+  let plans = self.search_verification_plans(Some(max_per_parcel))
+  for plan in plans {
+    if plan.questions.length() > max_per_parcel {
+      return Err(OverQuestionLimit(plan.parcel_id))
+    }
+  }
+  Ok(plans)
+}
+
+///|
+fn Report::search_verification_plans(
+  self : Report,
+  budget : Int32?,
+) -> Array[VerificationPlan] {
   let plans = self.verification_plan()
   let mut index = 0
   for parcel in self.parcels {
@@ -161,7 +206,7 @@ pub fn Report::short_verification_plan(
     }
     let slot = index
     index += 1
-    let chosen = shorter_lines(parcel, plans[slot].questions.length())
+    let chosen = shorter_lines(parcel, plans[slot].questions.length(), budget)
     if chosen == 0U {
       continue
     }

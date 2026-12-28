@@ -131,28 +131,30 @@ test "the 32nd line can be essential to a four-question improvement" {
 }
 
 ///|
+// Six low bits plus their first two bits folded into a base-four digit.
+// At most 4 * 2^3 = 32 rows fit in four answers; five suffice for 33.
+fn folded_bit_report(v : Int32) -> @parceltally.Report {
+  grid_report(
+    Array::makei(33, i => {
+      Array::makei(32, j => {
+        if j == 31 {
+          i & 3
+        } else if j < v - 1 {
+          (i >> (j % 6)) & 1
+        } else {
+          1000000
+        }
+      })
+    }),
+  )
+}
+
+///|
 test "count varying lines, not physical width or unique encodings" {
-  // Six low bits plus their first two bits folded into a base-four digit.
-  // At most 4 * 2^3 = 32 rows fit in four answers; five suffice for 33.
-  fn sample(v : Int32) -> @parceltally.Report {
-    grid_report(
-      Array::makei(33, i => {
-        Array::makei(32, j => {
-          if j == 31 {
-            i & 3
-          } else if j < v - 1 {
-            (i >> (j % 6)) & 1
-          } else {
-            1000000
-          }
-        })
-      }),
-    )
-  }
-  let small = sample(8)
+  let small = folded_bit_report(8)
   assert_true(small.verification_plan()[0].questions.length() == 6)
   assert_true(small.short_verification_plan()[0].questions.length() == 5)
-  let wide = sample(9)
+  let wide = folded_bit_report(9)
   assert_true(wide.short_verification_plan() == wide.verification_plan())
 }
 
@@ -200,6 +202,13 @@ test "count the minimum independently for all subsets of eight small manifests" 
     }
     let r = grid_report(selected)
     let p = r.short_verification_plan()[0]
+    assert_true(
+      r.verification_plan_within(max_per_parcel=p.questions.length()) == Ok([p]),
+    )
+    assert_true(
+      r.verification_plan_within(max_per_parcel=p.questions.length() - 1) ==
+      Err(OverQuestionLimit("P")),
+    )
     for mask in 1..<32 {
       if mask.popcnt() >= p.questions.length() {
         continue
@@ -261,4 +270,74 @@ test "the sole four-question tuple fails if two different receipts project alike
   let p = r.verification_plan()
   assert_true(p[0].questions.length() == 8)
   assert_true(r.short_verification_plan() == p)
+}
+
+///|
+test "question limits: zero and invalid budgets are different" {
+  let clear = grid_report([[1], [1]])
+  assert_true(clear.verification_plan_within(max_per_parcel=0) == Ok([]))
+  for limit in [-1, 6, 2147483647] {
+    assert_true(
+      clear.verification_plan_within(max_per_parcel=limit) ==
+      Err(InvalidQuestionLimit(limit)),
+    )
+  }
+  let conflict = grid_report([[1], [2]])
+  assert_true(
+    conflict.verification_plan_within(max_per_parcel=0) ==
+    Err(OverQuestionLimit("P")),
+  )
+}
+
+///|
+test "question limits apply per parcel and never return a partial checklist" {
+  let receipts = [
+    snap("z", "Q", 2, [item("R", 1), item("B", 1)]),
+    snap("x", "P", 1, [item("R", 1)]),
+    snap("b", "Q", 2, [item("B", 1)]),
+    snap("y", "P", 1, [item("R", 2)]),
+    snap("r", "Q", 2, [item("R", 1)]),
+    snap("copy", "P", 1, [item("R", 2)]),
+  ]
+  let r = @parceltally.reconcile(order(receipts)).unwrap()
+  assert_true(
+    r.verification_plan_within(max_per_parcel=0) == Err(OverQuestionLimit("P")),
+  )
+  assert_true(
+    r.verification_plan_within(max_per_parcel=1) == Err(OverQuestionLimit("Q")),
+  )
+  let plans = r.verification_plan_within(max_per_parcel=2).unwrap()
+  assert_true(plans.map(p => p.questions.length()) == [1, 2])
+  assert_true(plans[0].identify([2]) == Some(["y", "copy"]))
+  let rev = @parceltally.reconcile(order(receipts.rev())).unwrap()
+  assert_true(rev.verification_plan_within(max_per_parcel=2) == Ok(plans))
+  plans[0].options[0].answers[0] = 77
+  assert_true(
+    r.verification_plan_within(max_per_parcel=2).unwrap() ==
+    r.verification_plan(),
+  )
+}
+
+///|
+test "question limit: five questions fit without changing the default six" {
+  let r = folded_bit_report(9)
+  assert_true(
+    r.verification_plan_within(max_per_parcel=4) == Err(OverQuestionLimit("P")),
+  )
+  let p = r.verification_plan_within(max_per_parcel=5).unwrap()[0]
+  assert_true(
+    p.questions.map(q => q.line_id) == ["L102", "L103", "L104", "L105", "L131"],
+  )
+  assert_true(p.identify([0, 0, 0, 1, 0]) == Some(["r132"]))
+  assert_true(r.short_verification_plan()[0].questions.length() == 6)
+}
+
+///|
+test "question limit: five binary questions cannot distinguish 33 candidates" {
+  let r = grid_report(
+    Array::makei(33, i => Array::makei(9, j => (i >> (j % 6)) & 1)),
+  )
+  assert_true(
+    r.verification_plan_within(max_per_parcel=5) == Err(OverQuestionLimit("P")),
+  )
 }

@@ -127,6 +127,7 @@ pub fn Report::blocking_set(Self) -> Array[Blocker]
 pub fn Report::choice_support(Self) -> Array[ChoiceSupport]
 pub fn Report::short_verification_plan(Self) -> Array[VerificationPlan]
 pub fn Report::verification_plan(Self) -> Array[VerificationPlan]
+pub fn Report::verification_plan_within(Self, max_per_parcel~ : Int32) -> Result[Array[VerificationPlan], VerificationLimit]
 
 #derive(Eq, @json.ToJson)
 pub struct Scenario {
@@ -149,6 +150,12 @@ pub(all) enum Verdict {
   Mismatch
   ConflictCanMatch
   ConflictCannotMatch
+}
+
+#derive(Eq, @json.ToJson)
+pub(all) enum VerificationLimit {
+  InvalidQuestionLimit(Int32)
+  OverQuestionLimit(String)
 }
 
 #derive(Eq, @json.ToJson)

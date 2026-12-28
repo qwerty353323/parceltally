@@ -55,15 +55,40 @@ fn project_choice(choice : Choice, retained : Array[Bool]) -> Array[Int32] {
 }
 
 ///|
-/// Distinct full vectors may collide after dropping some columns. Map keys
-/// are complete projected vectors and are never mutated after insertion.
+/// Return the first pair in scan order: earliest second row, then first.
+/// For larger sets, the map keys are immutable full projections.
 fn indistinguishable(
   parcel : Parcel,
   retained : Array[Bool],
 ) -> (String, String)? {
+  let rows = parcel.choices
+  // Compare small groups directly without allocating keys.
+  if rows.length() <= 16 {
+    for b in 1..<rows.length() {
+      for a in 0..<b {
+        let mut same = true
+        for j, keep in retained {
+          if keep && rows[a].units[j] != rows[b].units[j] {
+            same = false
+            break
+          }
+        }
+        if same {
+          return Some((rows[a].sources[0], rows[b].sources[0]))
+        }
+      }
+    }
+    return None
+  }
+  let columns = []
+  for i, keep in retained {
+    if keep {
+      columns.push(i)
+    }
+  }
   let seen : Map[Array[Int32], String] = Map([])
   for choice in parcel.choices {
-    let key = project_choice(choice, retained)
+    let key = columns.map(j => choice.units[j])
     match seen.get(key) {
       Some(id) => return Some((id, choice.sources[0]))
       None => seen[key] = choice.sources[0]
@@ -85,23 +110,63 @@ pub fn Report::verification_plan(self : Report) -> Array[VerificationPlan] {
     if parcel.choices.length() < 2 {
       continue
     }
-    let retained = Array::make(self.lines.length(), true)
+    let retained = Array::make(self.lines.length(), false)
     let questions : Array[VerificationQuestion] = []
-    for offset in 0..<self.lines.length() {
-      let i = self.lines.length() - 1 - offset
-      retained[i] = false
-      if indistinguishable(parcel, retained) is Some((left, right)) {
-        retained[i] = true
-        questions.push({
-          line_id: self.lines[i],
-          left_source: left,
-          right_source: right,
-        })
+    // A constant line can never distinguish two choices or alter a witness.
+    let active : Array[Int32] = []
+    for j in 0..<self.lines.length() {
+      let value = parcel.choices[0].units[j]
+      for i in 1..<parcel.choices.length() {
+        if parcel.choices[i].units[j] != value {
+          active.push(j)
+          retained[j] = true
+          break
+        }
       }
     }
+    let mut end = active.length()
+    let mut stride = 1
+    while end > 0 {
+      // At least one line must survive when there is more than one choice.
+      let floor = if questions.is_empty() && end > 1 { 1 } else { 0 }
+      let start = (end - stride).max(floor)
+      for j in start..<end {
+        retained[active[j]] = false
+      }
+      let collision = if start == 0 && questions.is_empty() {
+        Some((parcel.choices[0].sources[0], parcel.choices[1].sources[0]))
+      } else {
+        indistinguishable(parcel, retained)
+      }
+      if collision is Some((left, right)) {
+        for j in start..<end {
+          retained[active[j]] = true
+        }
+        if end - start == 1 {
+          // Only a single-line attempt can certify a necessary question.
+          questions.push({
+            line_id: self.lines[active[start]],
+            left_source: left,
+            right_source: right,
+          })
+          end = start
+        }
+        stride = 1
+      } else {
+        // The whole block can go: every intermediate superset is
+        // distinguishing, so the original one-at-a-time scan agrees.
+        end = start
+        stride *= 2
+      }
+    }
+    let full = questions.length() == self.lines.length()
     let options : Array[VerificationOption] = parcel.choices.map(choice => {
       sources: choice.sources.copy(),
-      answers: project_choice(choice, retained),
+      answers: if full {
+        choice.units.copy()
+      } else {
+        project_choice(choice, retained)
+      },
     })
     plans.push({
       parcel_id: parcel.parcel_id,

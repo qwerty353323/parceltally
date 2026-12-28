@@ -96,3 +96,67 @@ test "256 candidates remain identifiable with a distinction at line 32" {
     assert_true(plan.identify([i + 1]) == Some(["r\{i}"]))
   }
 }
+
+///|
+test "witness is chosen at deletion time, before earlier lines disappear" {
+  let plan = grid_report([[0, 1], [1, 2], [0, 3]]).verification_plan()[0]
+  assert_true(plan.questions.map(q => q.line_id) == ["L101"])
+  // Without L101, L100 still separates r100 and r101 at this point.
+  assert_true(plan.questions[0].left_source == "r100")
+  assert_true(plan.questions[0].right_source == "r102")
+}
+
+///|
+test "a failed block drop cannot supply the witness for a single line" {
+  let rows = Array::makei(8, i => [i >> 2, i >> 2, i & 1, (i >> 1) & 1, i & 1])
+  let plan = grid_report(rows).verification_plan()[0]
+  // L104 drops. Dropping both L102 and L103 would collide at r101,
+  // but the first collision without L103 alone must be at r102.
+  assert_true(plan.questions.map(q => q.line_id) == ["L100", "L102", "L103"])
+  assert_true(
+    plan.questions.map(q => q.left_source) == ["r100", "r100", "r100"],
+  )
+  assert_true(
+    plan.questions.map(q => q.right_source) == ["r104", "r101", "r102"],
+  )
+  assert_true(plan.identify([1, 0, 1]) == Some(["r106"]))
+}
+
+///|
+test "interleaved constants and repeated columns preserve the first representatives" {
+  for count in [16, 17, 256] {
+    let rows = Array::makei(count, i => {
+      Array::makei(32, j => {
+        if j % 2 == 0 {
+          1000000
+        } else {
+          (i >> (j / 2 % 8)) & 1
+        }
+      })
+    })
+    let plan = grid_report(rows).verification_plan()[0]
+    let width = if count == 16 { 4 } else if count == 17 { 5 } else { 8 }
+    assert_true(plan.questions.length() == width)
+    for bit, q in plan.questions {
+      assert_true(q.line_id == "L\{101+bit*2}")
+      assert_true(q.left_source == "r100")
+      assert_true(q.right_source == "r\{100+(1<<bit)}")
+    }
+    for i in 0..<count {
+      let answers = Array::makei(width, b => (i >> b) & 1)
+      assert_true(plan.identify(answers) == Some(["r\{100+i}"]))
+    }
+  }
+}
+
+///|
+test "keeping every line still returns caller-owned answers" {
+  let report = grid_report([[1, 1], [2, 1], [1, 2]])
+  let plan = report.verification_plan()[0]
+  assert_true(plan.questions.length() == 2)
+  plan.options[0].answers[0] = 999
+  plan.options[0].sources[0] = "edited"
+  let again = report.verification_plan()[0]
+  assert_true(again.identify([1, 1]) == Some(["r100"]))
+  assert_true(again.identify([999, 1]) == None)
+}

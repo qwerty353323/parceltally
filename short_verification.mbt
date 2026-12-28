@@ -1,0 +1,183 @@
+///|
+/// Each mask is a pair of candidates: set bits are lines that separate them.
+/// Search by increasing line index. At entry, only the first count masks
+/// still need a hit. Swaps within that prefix leave its multiset intact, so
+/// a failed branch needs neither an undo log nor a fresh array.
+fn question_cover(
+  pairs : Array[UInt32],
+  count : Int32,
+  free : UInt32,
+  left : Int32,
+) -> UInt32 {
+  if left == 1 {
+    let mut common = free
+    for j in 0..<count {
+      common = common & pairs[j]
+      if common == 0U {
+        return 0U
+      }
+    }
+    return 1U << common.ctz()
+  }
+  let mut available = free
+  while available.popcnt() >= left {
+    let pick = 1U << available.ctz()
+    available = available & (available - 1U)
+    let mut pending = 0
+    let mut possible = true
+    for j in 0..<count {
+      let pair = pairs[j]
+      if (pair & pick) != 0U {
+        continue
+      }
+      if (pair & available) == 0U {
+        possible = false
+        break
+      }
+      pairs[j] = pairs[pending]
+      pairs[pending] = pair
+      pending += 1
+    }
+    if !possible || pending == count {
+      continue
+    }
+    if pending == 0 {
+      return pick
+    }
+    let tail = question_cover(pairs, pending, available, left - 1)
+    if tail != 0U {
+      return pick | tail
+    }
+  }
+  0U
+}
+
+///|
+/// Zero means keep the old plan, including its exact witnesses on ties.
+fn shorter_lines(parcel : Parcel, bound : Int32) -> UInt32 {
+  if bound <= 1 {
+    return 0U
+  }
+  let rows = parcel.choices
+  let patterns : Map[Array[Int32], Bool] = Map([])
+  let width = rows[0].units.length()
+  let counts = Array::make(width, 0)
+  let mut varying = 0
+  let mut largest = 0
+  for j in 0..<width {
+    // Renaming quantities preserves which pairs they distinguish. Only
+    // the earliest line of an identical partition can win a new tie.
+    let labels : Map[Int32, Int32] = Map([])
+    let pattern = rows.map(row => {
+      let value = row.units[j]
+      let id = labels.get_or_default(value, labels.length())
+      labels[value] = id
+      id
+    })
+    let n = labels.length()
+    if n == rows.length() {
+      return 1U << j
+    }
+    if n > 1 {
+      varying += 1
+      if !patterns.contains(pattern) {
+        patterns[pattern] = true
+        counts[j] = n
+        largest = largest.max(n)
+      }
+    }
+  }
+  if patterns.length() <= bound {
+    // Reverse deletion already kept every distinct useful partition.
+    return 0U
+  }
+  let limit = if rows.length() <= 8 || varying <= 8 {
+    bound - 1
+  } else {
+    (bound - 1).min(4)
+  }
+  // With this line fixed, even the best remaining questions must be
+  // able to encode all choices. Saturate the product to avoid overflow.
+  let mut rest = 1
+  for _ in 1..<limit {
+    rest = (rest * largest).min(rows.length())
+  }
+  let mut usable = 0U
+  for j, count in counts {
+    if count * rest >= rows.length() {
+      usable = usable | (1U << j)
+    }
+  }
+  if usable == 0U {
+    return 0U
+  }
+  let pairs : Array[UInt32] = []
+  for b in 1..<rows.length() {
+    for a in 0..<b {
+      let mut mask = 0U
+      for j, value in rows[a].units {
+        if value != rows[b].units[j] {
+          mask = mask | (1U << j)
+        }
+      }
+      pairs.push(mask)
+    }
+  }
+  for size in 2..<=limit {
+    let hit = question_cover(pairs, pairs.length(), usable, size)
+    if hit != 0U {
+      return hit
+    }
+  }
+  0U
+}
+
+///|
+/// Ask fewer questions per disputed parcel when possible. With at most
+/// eight distinct choices OR eight varying lines the result is shortest.
+/// Otherwise search through four questions, falling back to the original
+/// plan. Equal lengths always keep the original questions and witnesses.
+/// This opt-in search can use one 32-bit mask per pair (at most 32,640).
+pub fn Report::short_verification_plan(
+  self : Report,
+) -> Array[VerificationPlan] {
+  let plans = self.verification_plan()
+  let mut index = 0
+  for parcel in self.parcels {
+    if parcel.choices.length() < 2 {
+      continue
+    }
+    let slot = index
+    index += 1
+    let chosen = shorter_lines(parcel, plans[slot].questions.length())
+    if chosen == 0U {
+      continue
+    }
+    let retained = Array::makei(self.lines.length(), i => {
+      (chosen & (1U << i)) != 0U
+    })
+    let questions : Array[VerificationQuestion] = []
+    for i, line_id in self.lines {
+      if !retained[i] {
+        continue
+      }
+      // Any shorter set would already have been found. Removing this
+      // question must expose a pair with identical remaining answers.
+      retained[i] = false
+      let (left, right) = indistinguishable(parcel, retained).unwrap()
+      retained[i] = true
+      questions.push({ line_id, left_source: left, right_source: right, })
+    }
+    let options : Array[VerificationOption] = parcel.choices.map(choice => {
+      sources: choice.sources.copy(),
+      answers: project_choice(choice, retained),
+    })
+    plans[slot] = {
+      parcel_id: parcel.parcel_id,
+      revision: parcel.revision,
+      questions,
+      options,
+    }
+  }
+  plans
+}

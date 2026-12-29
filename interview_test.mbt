@@ -562,16 +562,16 @@ test "adjacent pairs and a cancellation: leave room for the last binary answer" 
 }
 
 ///|
-test "an unfinished proof leaves the original interval and witness intact" {
-  // Any two lines may be marked. The sparse bound is not exact here.
+test "two marked lines: 14 questions have too few paths for 120 choices" {
+  // At most two positive answers per path. Even adaptive questions
+  // give only 1 + 14 + 91 = 106 paths, fewer than C(16,2) = 120.
   let rows = []
   for i in 0..<16 {
     for j in 0..<i {
       rows.push(Array::makei(16, k => if k == i || k == j { 1 } else { 0 }))
     }
   }
-  let t = grid_report(rows).verification_trees()[0]
-  assert_true(!t.optimal && t.lower_bound == 7 && t.worst_questions == 15)
+  let t = verify_tree(rows, 15, 15)
   assert_true(t.fixed_questions == 15 && t.nodes.length() == 239)
   assert_true(t.step([]).unwrap().line_id == Some("L100"))
 }
@@ -644,4 +644,71 @@ test "a subgroup with just one extra candidate can still exclude a depth" {
     }
   }
   ignore(verify_tree(rows, 8, 8))
+}
+
+///|
+test "an unfinished proof leaves the original interval and witness intact" {
+  // One even and one odd line. The two sets of six possibilities
+  // require five questions each in the worst case. The bounded
+  // search may only report what it actually proved.
+  let rows = []
+  for i in 0..<6 {
+    for j in 0..<6 {
+      rows.push(
+        Array::makei(12, k => if k == 2 * i || k == 2 * j + 1 { 1 } else { 0 }),
+      )
+    }
+  }
+  let t = grid_report(rows).verification_trees()[0]
+  assert_true(!t.optimal && t.lower_bound == 6 && t.worst_questions == 10)
+  assert_true(t.fixed_questions == 10 && t.nodes.length() == 71)
+  assert_true(t.step([]).unwrap().line_id == Some("L100"))
+}
+
+///|
+test "three exceptional lines: the reference can be a nonzero quantity" {
+  // 220 choices. A depth-10 tree can only have 1+10+45+120 paths
+  // with at most three deviations. Asking eleven lines suffices.
+  let rows = []
+  for i in 0..<12 {
+    for j in 0..<i {
+      for k in 0..<j {
+        rows.push(
+          Array::makei(12, p => {
+            if p == i || p == j || p == k {
+              0
+            } else {
+              1000000
+            }
+          }),
+        )
+      }
+    }
+  }
+  ignore(verify_tree(rows, 11, 11))
+}
+
+///|
+test "two unusual quantities: six questions suffice instead of eight" {
+  // Quantity 2 is possible on lines 101 and 110. A binary witness
+  // is only a lower bound; the tree must still identify every row.
+  let rows = [
+    [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0],
+    [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0],
+    [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+    [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0],
+    [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+    [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1],
+  ]
+  ignore(verify_tree(rows, 6, 10))
 }

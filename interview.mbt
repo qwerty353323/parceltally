@@ -534,39 +534,112 @@ fn PartitionSearch::all_forced(
 }
 
 ///|
-/// Keep the two most common values of each question. Removing every
-/// other value discards at most the sum of the tail counts (a row may
-/// be counted more than once). All surviving paths are binary, even
-/// if the next question depends on the previous answer. This rules
-/// out small depths inflated by a few rare answers.
+/// Fix a default answer per line on a binary subpanel. In a tree
+/// of depth d record 1 for a deviation, 0 otherwise, padding leaves
+/// with zeroes. At each node these bits determine the next branch;
+/// leaf paths are prefix-free. Questions may depend on earlier
+/// answers, but a path never needs to ask the same line twice.
+/// So at most sum(C(d,i), i=0..r) choices deviate on <= r lines.
+fn binary_volume_overflow(masks : Array[UInt32], depth : Int32) -> Bool {
+  let n = masks.length()
+  if n <= depth + 1 {
+    return false
+  }
+  let hist = Array::make(depth + 1, 0)
+  for m in masks {
+    let r = m.popcnt().min(depth)
+    hist[r] += 1
+  }
+  let mut paths = 1
+  let mut layer = 1
+  let mut count = hist[0]
+  for i in 1..<=depth {
+    // Before multiplication, layer <= paths < n <= 256 and d <= 32.
+    layer = layer * (depth + 1 - i) / i
+    paths += layer
+    if paths >= n {
+      return false
+    }
+    count += hist[i]
+    if count > paths {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// On each line keep the two most frequent answers among the choices
+/// still present. Discarded choices never vote again. Keep the
+/// current leaders on ties. A different scan can give a different
+/// subset. Only a proved overflow can reject a depth.
 fn PartitionSearch::binary_overflow(
   self : PartitionSearch,
   rows : Array[Choice],
+  key : Array[Int32],
   depth : Int32,
+  from_end : Bool,
 ) -> Bool {
-  // At most 256 choices. Avoid shifts by a large depth.
-  if depth >= 8 || rows.length() <= 1 << depth {
-    return false
-  }
-  let mut core = rows.length()
-  for j in self.columns {
-    let counts = answer_counts(rows, j)
+  let n = rows.length()
+  let ids = Array::makei(n, i => i)
+  let masks = Array::make(n, 0U)
+  let mut size = n
+  for slot in 0..<self.columns.length() {
+    let i = if from_end { self.columns.length() - slot - 1 } else { slot }
+    if key[i] != -1 {
+      continue
+    }
+    let j = self.columns[i]
+    let counts : Map[Int32, Int32] = Map([])
+    let mut base = -1
+    let mut alt = -1
     let mut first = 0
     let mut second = 0
-    for _, count in counts {
-      if count > first {
+    for p in 0..<size {
+      let v = rows[ids[p]].units[j]
+      let freq = counts.get_or_default(v, 0) + 1
+      counts[v] = freq
+      if v == base {
+        first = freq
+      } else if freq > first {
+        alt = base
         second = first
-        first = count
-      } else if count > second {
-        second = count
+        base = v
+        first = freq
+      } else if freq > second {
+        alt = v
+        second = freq
       }
     }
-    core -= rows.length() - first - second
-    if core <= 1 << depth {
+    if second == 0 {
+      continue
+    }
+    // Compact the index list, not the input. Only survivors count
+    // toward the final binary certificate, including on earlier lines.
+    let mut keep = 0
+    for p in 0..<size {
+      let r = ids[p]
+      let v = rows[r].units[j]
+      if v == alt {
+        masks[r] = masks[r] | (1U << i)
+      } else if v != base {
+        continue
+      }
+      ids[keep] = r
+      keep += 1
+    }
+    size = keep
+    if size <= depth + 1 {
       return false
     }
   }
-  true
+  let core = if n == size {
+    masks
+  } else {
+    Array::makei(size, t => masks[ids[t]])
+  }
+  binary_volume_overflow(core, depth) ||
+  (size <= 32 && packed_masks_overflow(core, 0U, depth))
 }
 
 ///|
@@ -581,8 +654,12 @@ fn PartitionSearch::packed_overflow(
   depth : Int32,
 ) -> Bool {
   let n = rows.length()
-  if depth < 2 || n > 32 || n <= depth + 1 {
+  if depth < 2 || n <= depth + 1 {
     return false
+  }
+  // A row mask still has at most 32 bits; a mask of rows would not.
+  if n > 32 {
+    return self.binary_overflow(rows, key, depth, true)
   }
   let misses = Array::make(n, 0U)
   let mut excluded = 0U
@@ -620,6 +697,29 @@ fn PartitionSearch::packed_overflow(
       }
     }
   }
+  if packed_masks_overflow(misses, excluded, depth) {
+    return true
+  }
+  // Count a binary panel directly. Only try both scan directions
+  // for small panels with conflicting alternative answers. When
+  // n <= 2d we skipped the check for third answers above.
+  if n <= 2 * depth {
+    false
+  } else if excluded == 0U {
+    binary_volume_overflow(misses, depth)
+  } else {
+    self.binary_overflow(rows, key, depth, true) ||
+    self.binary_overflow(rows, key, depth, false)
+  }
+}
+
+///|
+fn packed_masks_overflow(
+  misses : Array[UInt32],
+  excluded : UInt32,
+  depth : Int32,
+) -> Bool {
+  let n = misses.length()
   // Prefer rows with few disagreements. Both scans are independent;
   // neither may carry rows into the other's count.
   for rev in 0..<2 {
@@ -684,7 +784,7 @@ fn PartitionSearch::prove(
   if self.rejected.get(key) is Some(limit) && depth <= limit {
     return TooDeep
   }
-  if self.binary_overflow(rows, depth) || self.packed_overflow(rows, key, depth) {
+  if self.packed_overflow(rows, key, depth) {
     self.rejected[key] = depth
     return TooDeep
   }

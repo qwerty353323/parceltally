@@ -116,7 +116,7 @@ test "all 247 disputed panels of three binary lines: exact height, valid leaves"
 }
 
 ///|
-test "the 12/13 boundary separates a proven optimum from an upper bound" {
+test "the blank choice proves every question necessary beyond the small-panel cutoff" {
   for k in [12, 13] {
     // Blank or one-hot: the all-zero path must ask all k-1 questions.
     let r = grid_report(
@@ -124,8 +124,7 @@ test "the 12/13 boundary separates a proven optimum from an upper bound" {
     )
     let t = r.verification_trees()[0]
     assert_true(t.worst_questions == k - 1 && t.fixed_questions == k - 1)
-    assert_true(t.optimal == (k == 12))
-    assert_true(t.lower_bound == (if k == 12 { 11 } else { 4 }))
+    assert_true(t.optimal && t.lower_bound == k - 1)
     assert_true(t.identify(Array::make(k - 1, 0)) == Some(["r\{99+k}"]))
   }
 }
@@ -173,12 +172,19 @@ fn verify_shallow(
   rows : Array[Array[Int32]],
   height : Int32,
 ) -> @parceltally.VerificationTree raise {
+  verify_tree(rows, height, rows[0].length())
+}
+
+///|
+fn verify_tree(
+  rows : Array[Array[Int32]],
+  height : Int32,
+  fixed : Int32,
+) -> @parceltally.VerificationTree raise {
   let report = grid_report(rows)
   let tree = report.verification_trees()[0]
   assert_true(tree.optimal && tree.lower_bound == height)
-  assert_true(
-    tree.worst_questions == height && tree.fixed_questions == rows[0].length(),
-  )
+  assert_true(tree.worst_questions == height && tree.fixed_questions == fixed)
   for i, row in rows {
     let answers = []
     for _ in 0..<height {
@@ -325,7 +331,7 @@ test "less balanced first split wins even when four questions are necessary" {
 }
 
 ///|
-test "eight partitions fit across 32 lines; a ninth keeps the conservative bound" {
+test "renaming quantities preserves a forced path across the eight-partition cutoff" {
   // Three tag bits and a blank-or-singleton suffix. On a blank row
   // the three bits and every suffix question are necessary. Renaming
   // or complementing a bit does not create an extra partition.
@@ -358,8 +364,7 @@ test "eight partitions fit across 32 lines; a ninth keeps the conservative bound
     let report = grid_report(rows)
     let tree = report.verification_trees()[0]
     assert_true(tree.worst_questions == width && tree.fixed_questions == width)
-    assert_true(tree.optimal == (width == 8))
-    assert_true(tree.lower_bound == (if width == 8 { 8 } else { 6 }))
+    assert_true(tree.optimal && tree.lower_bound == width)
     for i, row in rows {
       let answers = []
       for _ in 0..<width {
@@ -413,4 +418,89 @@ test "one missing choice can change whether four questions suffice" {
     )
   }
   assert_true(four == 6)
+}
+
+///|
+test "nine partitions: a complete proof cuts the worst path from six to five" {
+  // Each code describes the nine quantities from least to most
+  // significant bit. Four binary answers can distinguish only 16 rows.
+  let codes = [
+    31, 38, 500, 187, 85, 349, 283, 502, 446, 415, 25, 55, 92, 80, 330, 314, 111,
+    79, 318, 182, 367, 74, 273, 172, 230, 334, 94, 34, 44, 30, 374,
+  ]
+  let rows = codes.map(x => Array::makei(9, j => (x >> j) & 1))
+  let t = verify_tree(rows, 5, 7)
+  assert_true(t.step([]).unwrap().line_id == Some("L105"))
+  // Seven rare answers on one line leave the original 31 binary
+  // choices intact. The same first question still works.
+  // The shared verifier must identify all 38 sources.
+  for value in 2..<=8 {
+    let extra = rows[0].copy()
+    extra[0] = value
+    rows.push(extra)
+  }
+  let extended = verify_tree(rows, 5, 7)
+  assert_true(extended.step([]).unwrap().line_id == Some("L105"))
+}
+
+///|
+test "an impossible four-question interview keeps the five-question witness" {
+  // For 16 candidates a binary root would have to split 8:8. None does.
+  let codes = [
+    488, 27, 720, 373, 728, 529, 673, 917, 664, 553, 872, 586, 213, 716, 254, 576,
+  ]
+  let rows = codes.map(x => Array::makei(10, j => (x >> j) & 1))
+  for j in 0..<10 {
+    assert_true(rows.filter(r => r[j] == 1).length() != 8)
+  }
+  let t = verify_tree(rows, 5, 6)
+  assert_true(t.step([]).unwrap().line_id == Some("L103"))
+}
+
+///|
+test "all 256 paths fit exactly in the wide search allowance" {
+  // Four low bits, seven group indicators and two conditional bits
+  // suffice as a fixed checklist. Three later group bits allow a
+  // balanced interview. The last 16 singleton columns are distinct.
+  // Eight levels x 256 rows x 32 partitions use the final credit.
+  let rows = Array::makei(256, i => {
+    Array::makei(32, j => {
+      if j < 4 {
+        (i >> j) & 1
+      } else if j < 11 {
+        if i >> 5 == j - 3 {
+          1
+        } else {
+          0
+        }
+      } else if j < 13 {
+        if i >> 7 == j - 11 {
+          (i >> 4) & 1
+        } else {
+          0
+        }
+      } else if j < 16 {
+        (i >> (j - 8)) & 1
+      } else if i == j - 16 {
+        1
+      } else {
+        0
+      }
+    })
+  })
+  let t = verify_tree(rows, 8, 13)
+  assert_true(t.nodes.length() == 511)
+}
+
+///|
+test "missing the blank choice: no individual question is forced" {
+  // Every pair differs in two places. The bounded decision runs out
+  // of work. It must not upgrade the arity bound or replace this tree.
+  let rows = Array::makei(16, i => {
+    Array::makei(16, j => if i == j { 1 } else { 0 })
+  })
+  let t = grid_report(rows).verification_trees()[0]
+  assert_true(!t.optimal && t.lower_bound == 4 && t.worst_questions == 15)
+  assert_true(t.fixed_questions == 15)
+  assert_true(t.identify(Array::make(15, 0)) == Some(["r115"]))
 }

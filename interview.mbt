@@ -271,17 +271,24 @@ fn shallow_split(rows : Array[Choice], budget : Int32) -> Int32? {
 const EXACT_PARTITIONS : Int32 = 8
 
 ///|
+/// Depth decisions only: eight levels of a full 256 x 32 matrix.
+/// Charge the full submatrix before every visit, including memo hits.
+const WIDE_PROOF_CELLS : Int32 = 65_536
+
+///|
 /// Try a second exact search only if the depth proof left a gap.
 /// A constant line tells us nothing. A renaming of the answers gives the
 /// same partition, even after restricting to any subset of the choices.
-priv struct NarrowSearch {
+priv struct PartitionSearch {
   columns : Array[Int32]
+  mut remaining : Int32
+  rejected : Map[Array[Int32], Int32]
   floor : Array[Int32]
   memo : Map[Array[Int32], (Int32, Int32)]
 }
 
 ///|
-fn NarrowSearch::prepare(rows : Array[Choice]) -> NarrowSearch? {
+fn PartitionSearch::prepare(rows : Array[Choice]) -> PartitionSearch {
   let columns = []
   let arities = []
   let seen : Map[Array[Int32], Bool] = Map([])
@@ -294,9 +301,6 @@ fn NarrowSearch::prepare(rows : Array[Choice]) -> NarrowSearch? {
       label
     })
     if labels.length() > 1 && !seen.contains(partition) {
-      if columns.length() == EXACT_PARTITIONS {
-        return None
-      }
       seen[partition] = true
       columns.push(j)
       arities.push(labels.length())
@@ -316,7 +320,13 @@ fn NarrowSearch::prepare(rows : Array[Choice]) -> NarrowSearch? {
       floor.push(depth)
     }
   }
-  Some({ columns, floor, memo: Map([]), })
+  {
+    columns,
+    floor,
+    remaining: WIDE_PROOF_CELLS,
+    rejected: Map([]),
+    memo: Map([]),
+  }
 }
 
 ///|
@@ -326,11 +336,11 @@ fn NarrowSearch::prepare(rows : Array[Choice]) -> NarrowSearch? {
 /// excluded. -1 is a wildcard, never a quantity. For each subset of
 /// constant columns the distinct cells are disjoint, so a choice occurs
 /// in at most 2^m cached cells for m representative columns.
-fn NarrowSearch::best(
-  self : NarrowSearch,
+fn PartitionSearch::key(
+  self : PartitionSearch,
   rows : Array[Choice],
-) -> (Int32, Int32) {
-  let key = self.columns.map(j => {
+) -> Array[Int32] {
+  self.columns.map(j => {
     let first = rows[0].units[j]
     if rows.all(row => row.units[j] == first) {
       first
@@ -338,6 +348,15 @@ fn NarrowSearch::best(
       -1
     }
   })
+}
+
+///|
+/// Exact minimax for narrow panels only.
+fn PartitionSearch::best(
+  self : PartitionSearch,
+  rows : Array[Choice],
+) -> (Int32, Int32) {
+  let key = self.key(rows)
   if self.memo.get(key) is Some(hit) {
     return hit
   }
@@ -378,10 +397,197 @@ fn NarrowSearch::best(
 }
 
 ///|
+fn answer_counts(rows : Array[Choice], j : Int32) -> Map[Int32, Int32] {
+  let counts : Map[Int32, Int32] = Map([])
+  for row in rows {
+    let v = row.units[j]
+    counts[v] = counts.get_or_default(v, 0) + 1
+  }
+  counts
+}
+
+///|
+/// Try one candidate with maximum total agreement with all rows.
+/// This is just a way to find a witness in a linear scan. The proof
+/// needs an actual alternative differing on each representative alone:
+/// any interview for this candidate must ask every such partition.
+/// A missed witness says nothing about the optimum.
+fn PartitionSearch::all_forced(
+  self : PartitionSearch,
+  rows : Array[Choice],
+) -> Bool {
+  let scores = Array::make(rows.length(), 0)
+  for j in self.columns {
+    let counts = answer_counts(rows, j)
+    for i, row in rows {
+      scores[i] += counts[row.units[j]]
+    }
+  }
+  let mut pivot = 0
+  for i, score in scores {
+    if score > scores[pivot] {
+      pivot = i
+    }
+  }
+  let needed = Array::make(self.columns.length(), false)
+  for other in rows {
+    let mut axis = -1
+    for p, j in self.columns {
+      if rows[pivot].units[j] != other.units[j] {
+        if axis != -1 {
+          axis = -1
+          break
+        }
+        axis = p
+      }
+    }
+    if axis >= 0 {
+      needed[axis] = true
+    }
+  }
+  needed.all(x => x)
+}
+
+///|
+/// Keep the two most common values of each question. Removing every
+/// other value discards at most the sum of the tail counts (a row may
+/// be counted more than once). All surviving paths are binary, even
+/// if the next question depends on the previous answer. This rules
+/// out small depths inflated by a few rare answers.
+fn PartitionSearch::binary_overflow(
+  self : PartitionSearch,
+  rows : Array[Choice],
+  depth : Int32,
+) -> Bool {
+  // At most 256 choices. Avoid shifts by a large depth.
+  if depth >= 8 || rows.length() <= 1 << depth {
+    return false
+  }
+  let mut core = rows.length()
+  for j in self.columns {
+    let counts = answer_counts(rows, j)
+    let mut first = 0
+    let mut second = 0
+    for _, count in counts {
+      if count > first {
+        second = first
+        first = count
+      } else if count > second {
+        second = count
+      }
+    }
+    core -= rows.length() - first - second
+    if core <= 1 << depth {
+      return false
+    }
+  }
+  true
+}
+
+///|
+priv enum DepthProof {
+  Fits
+  TooDeep
+  Exhausted
+}
+
+///|
+/// Wide panels: decide a single depth rather than optimizing every child.
+/// A branch that exceeds its leaf capacity rules out the whole question.
+/// Reuse a successful witness at larger depths; reuse an exhaustive
+/// rejection at smaller depths. An interruption is neither.
+/// Never overwrite a witness with a failed or looser one.
+fn PartitionSearch::prove(
+  self : PartitionSearch,
+  rows : Array[Choice],
+  depth : Int32,
+) -> DepthProof {
+  let charge = rows.length() * self.columns.length()
+  guard charge <= self.remaining else { return Exhausted }
+  self.remaining -= charge
+  let key = self.key(rows)
+  if self.memo.get(key) is Some((limit, _)) && limit <= depth {
+    return Fits
+  }
+  if self.rejected.get(key) is Some(limit) && depth <= limit {
+    return TooDeep
+  }
+  if self.binary_overflow(rows, depth) {
+    self.rejected[key] = depth
+    return TooDeep
+  }
+  for i, j in self.columns {
+    if key[i] != -1 {
+      continue
+    }
+    let (buckets, amounts) = group_by_answer(rows, j)
+    if amounts.any(v => self.floor[buckets[v].length()] >= depth) {
+      continue
+    }
+    // Try the largest answer first; ties follow source order.
+    let mut largest = 0
+    for p, v in amounts {
+      if buckets[v].length() > buckets[amounts[largest]].length() {
+        largest = p
+      }
+    }
+    let head = amounts[largest]
+    amounts[largest] = amounts[0]
+    amounts[0] = head
+    let mut fits = true
+    for value in amounts {
+      let child = buckets[value]
+      if child.length() > 1 {
+        match self.prove(child, depth - 1) {
+          Exhausted => return Exhausted
+          TooDeep => {
+            fits = false
+            break
+          }
+          Fits => ()
+        }
+      }
+    }
+    if fits {
+      self.memo[key] = (depth, j)
+      return Fits
+    }
+  }
+  self.rejected[key] = depth
+  TooDeep
+}
+
+///|
+/// Search only the gap between the proven floor and the existing tree.
+/// An interrupted proof rules out nothing, even at the last depth.
+fn PartitionSearch::minimum(
+  self : PartitionSearch,
+  rows : Array[Choice],
+  lower : Int32,
+  upper : Int32,
+) -> Int32? {
+  if self.columns.length() <= EXACT_PARTITIONS {
+    let (cost, _) = self.best(rows)
+    return Some(cost)
+  }
+  if upper == self.columns.length() && self.all_forced(rows) {
+    return Some(upper)
+  }
+  for depth in lower..<upper {
+    match self.prove(rows, depth) {
+      Exhausted => return None
+      Fits => return Some(depth)
+      TooDeep => continue
+    }
+  }
+  Some(upper)
+}
+
+///|
 priv enum InterviewMode {
   Balanced
   Limited(Int32)
-  Partitioned(NarrowSearch)
+  Partitioned(PartitionSearch)
 }
 
 ///|
@@ -410,7 +616,9 @@ fn build_questions(
         Some(j) => (j, Limited(budget - 1))
       }
     Partitioned(panel) => {
-      let (_, j) = panel.best(rows)
+      // The successful proof cached every selected branch. Reconstruct
+      // from that witness only, even when the last credit was used.
+      let (_, j) = panel.memo[panel.key(rows)]
       (j, mode)
     }
     _ => (next_split(rows, fixed), Balanced)
@@ -439,7 +647,8 @@ fn build_questions(
 /// minimum over all adaptive line-quantity interviews. For larger
 /// groups, start with balanced fixed questions. Prove or rule out every
 /// shorter depth up to three. Also solve any depth when there are at
-/// most eight distinct nonconstant answer partitions. Retain ties.
+/// most eight distinct nonconstant answer partitions. On wider groups
+/// accept only complete proofs within a deterministic budget. Retain ties.
 /// No path is longer than the corresponding short fixed list.
 pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
   let plans = self.short_verification_plan()
@@ -485,23 +694,24 @@ pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
       }
       lower_bound += 1
     }
-    // A parcel can have many choices but few genuinely different ways
-    // to split them. Prove the minimum without changing equal-depth trees.
-    if lower_bound < worst_questions &&
-      NarrowSearch::prepare(parcel.choices) is Some(panel) {
-      let (minimum, _) = panel.best(parcel.choices)
-      if minimum < worst_questions {
-        let candidate = []
-        worst_questions = build_questions(
-          parcel.choices,
-          self.lines,
-          fixed,
-          candidate,
-          Partitioned(panel),
-        )
-        nodes = candidate
+    // Do not touch the original bounds or nodes on an incomplete search.
+    if lower_bound < worst_questions {
+      let panel = PartitionSearch::prepare(parcel.choices)
+      if panel.minimum(parcel.choices, lower_bound, worst_questions)
+        is Some(minimum) {
+        if minimum < worst_questions {
+          let candidate = []
+          worst_questions = build_questions(
+            parcel.choices,
+            self.lines,
+            fixed,
+            candidate,
+            Partitioned(panel),
+          )
+          nodes = candidate
+        }
+        lower_bound = minimum
       }
-      lower_bound = minimum
     }
     result.push({
       parcel_id: parcel.parcel_id,

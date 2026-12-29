@@ -288,9 +288,82 @@ priv struct PartitionSearch {
 }
 
 ///|
+/// Fix one frequent answer per column and follow those answers in a
+/// hypothetical interview. A row can leave that path only on a
+/// question where it disagrees. Even a missing branch is safe: then
+/// every row has already left the path. Bounds for this panel also
+/// bound the number removed from ANY subset, with the same defaults.
+fn path_removals(partitions : Array[Array[Int32]]) -> Array[Int32] {
+  let n = partitions[0].length()
+  let width = partitions.length()
+  let defaults = []
+  let tails = []
+  let mut pivot = 0
+  for i, column in partitions {
+    // Dense labels start at zero. Break ties by scan, not by quantity.
+    let counts = Array::make(n, 0)
+    let mut best = 0
+    for label in column {
+      counts[label] += 1
+      if counts[label] > counts[best] {
+        best = label
+      }
+    }
+    defaults.push(best)
+    tails.push(n - counts[best])
+    if tails[i] > tails[pivot] {
+      pivot = i
+    }
+  }
+  let inside = Array::make(width, 0)
+  let single = Array::make(width, 0)
+  let mut multiple = 0
+  for r in 0..<n {
+    let kept = partitions[pivot][r] == defaults[pivot]
+    let mut axis = -1
+    for i, column in partitions {
+      if column[r] != defaults[i] {
+        if kept {
+          inside[i] += 1
+        }
+        axis = if axis == -1 { i } else { -2 }
+      }
+    }
+    if axis == -2 {
+      multiple += 1
+    } else if axis >= 0 {
+      single[axis] += 1
+    }
+  }
+  // A prefix of length d either skips the pivot (d other tails)
+  // or asks it (its tail plus d-1 other tails inside its bucket).
+  // Independently, even giving away all multi-disagreement rows,
+  // at most d groups of single disagreements can leave the path.
+  let mut asked = tails[pivot]
+  let mut skipped = 0
+  tails[pivot] = 0
+  tails.sort()
+  inside.sort()
+  single.sort()
+  let caps = [0]
+  let mut singles_cap = multiple
+  for d in 1..<=width {
+    let i = width - d
+    skipped += tails[i]
+    if d > 1 {
+      asked += inside[i + 1]
+    }
+    singles_cap += single[i]
+    caps.push(asked.max(skipped).min(singles_cap))
+  }
+  caps
+}
+
+///|
 fn PartitionSearch::prepare(rows : Array[Choice]) -> PartitionSearch {
   let columns = []
   let arities = []
+  let partitions = []
   let seen : Map[Array[Int32], Bool] = Map([])
   for j in 0..<rows[0].units.length() {
     let labels : Map[Int32, Int32] = Map([])
@@ -304,20 +377,32 @@ fn PartitionSearch::prepare(rows : Array[Choice]) -> PartitionSearch {
       seen[partition] = true
       columns.push(j)
       arities.push(labels.length())
+      partitions.push(partition)
     }
   }
-  // A subgroup can never have more answers per question than its
-  // parent. Precompute the resulting depth floor once for every size.
+  // With a budget of d, try each prefix length. The rows that
+  // have not left the path must fit into a suffix tree; its leaves
+  // cannot exceed the product of the top "suffix" arities, even
+  // if different branches use different questions.
+  let removed = path_removals(partitions)
   arities.sort()
   let floor = [0, 0]
-  let mut capacity = 1
   for depth in 1..<=arities.length() {
-    if capacity == rows.length() {
-      break
+    let mut capacity = rows.length()
+    let mut leaves = 1
+    for suffix in 0..<=depth {
+      capacity = capacity.min(removed[depth - suffix] + leaves)
+      if leaves >= capacity || suffix == depth {
+        break
+      }
+      // Before multiplication leaves < capacity <= 256.
+      leaves *= arities[arities.length() - 1 - suffix]
     }
-    capacity = (capacity * arities[arities.length() - depth]).min(rows.length())
     while floor.length() <= capacity {
       floor.push(depth)
+    }
+    if capacity == rows.length() {
+      break
     }
   }
   {
@@ -573,7 +658,8 @@ fn PartitionSearch::minimum(
   if upper == self.columns.length() && self.all_forced(rows) {
     return Some(upper)
   }
-  for depth in lower..<upper {
+  let start = lower.max(self.floor[rows.length()])
+  for depth in start..<upper {
     match self.prove(rows, depth) {
       Exhausted => return None
       Fits => return Some(depth)

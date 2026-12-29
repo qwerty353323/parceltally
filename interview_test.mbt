@@ -493,14 +493,85 @@ test "all 256 paths fit exactly in the wide search allowance" {
 }
 
 ///|
-test "missing the blank choice: no individual question is forced" {
-  // Every pair differs in two places. The bounded decision runs out
-  // of work. It must not upgrade the arity bound or replace this tree.
+test "even without a blank choice the last singleton cannot be guessed early" {
+  // No pair differs on just one line, but each zero answer removes
+  // only one choice. The original 15-question witness is now tight.
   let rows = Array::makei(16, i => {
     Array::makei(16, j => if i == j { 1 } else { 0 })
   })
-  let t = grid_report(rows).verification_trees()[0]
-  assert_true(!t.optimal && t.lower_bound == 4 && t.worst_questions == 15)
-  assert_true(t.fixed_questions == 15)
+  let t = verify_tree(rows, 15, 15)
+  assert_true(t.step([]).unwrap().line_id == Some("L100"))
   assert_true(t.identify(Array::make(15, 0)) == Some(["r115"]))
+}
+
+///|
+test "a route and a single marked line both have to be resolved" {
+  // For every route there are the same 15 marks. Without the route
+  // two receipts for any mark agree. Even knowing it costs 14 more.
+  let rows = Array::makei(90, i => {
+    Array::makei(16, j => {
+      if j == 0 {
+        i / 15
+      } else if j == i % 15 + 1 {
+        1
+      } else {
+        0
+      }
+    })
+  })
+  ignore(verify_tree(rows, 15, 15))
+}
+
+///|
+test "multiple quantities on any one of 32 lines force the last question" {
+  // No questions outside those 32. Even if the marked line can
+  // be inferred, eight possible quantities still need an answer.
+  let rows = Array::makei(256, i => {
+    Array::makei(32, j => if i / 8 == j { 1 + i % 8 } else { 0 })
+  })
+  ignore(verify_tree(rows, 32, 32))
+}
+
+///|
+test "extra receipts cannot erase a hard singleton subpanel" {
+  let rows = Array::makei(13, i => {
+    Array::makei(13, j => if i == j { 1 } else { 0 })
+  })
+  for first in [9, 4, 0] {
+    rows.push(
+      Array::makei(13, j => if j == first || j == first + 1 { 1 } else { 0 }),
+    )
+  }
+  ignore(verify_tree(rows, 12, 12))
+}
+
+///|
+test "adjacent pairs and a cancellation: leave room for the last binary answer" {
+  // After 15 zero answers at least 33 - 2*15 = 3 choices remain,
+  // too many for one binary question. The 17-level tree attains it.
+  let rows = Array::makei(33, i => {
+    Array::makei(32, j => {
+      if i < 32 && (j == i || j == (i + 1) % 32) {
+        1
+      } else {
+        0
+      }
+    })
+  })
+  ignore(verify_tree(rows, 17, 22))
+}
+
+///|
+test "an unfinished proof leaves the original interval and witness intact" {
+  // Any two lines may be marked. The sparse bound is not exact here.
+  let rows = []
+  for i in 0..<16 {
+    for j in 0..<i {
+      rows.push(Array::makei(16, k => if k == i || k == j { 1 } else { 0 }))
+    }
+  }
+  let t = grid_report(rows).verification_trees()[0]
+  assert_true(!t.optimal && t.lower_bound == 7 && t.worst_questions == 15)
+  assert_true(t.fixed_questions == 15 && t.nodes.length() == 239)
+  assert_true(t.step([]).unwrap().line_id == Some("L100"))
 }

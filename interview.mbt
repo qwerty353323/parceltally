@@ -268,12 +268,129 @@ fn shallow_split(rows : Array[Choice], budget : Int32) -> Int32? {
 }
 
 ///|
+const EXACT_PARTITIONS : Int32 = 8
+
+///|
+/// Try a second exact search only if the depth proof left a gap.
+/// A constant line tells us nothing. A renaming of the answers gives the
+/// same partition, even after restricting to any subset of the choices.
+priv struct NarrowSearch {
+  columns : Array[Int32]
+  floor : Array[Int32]
+  memo : Map[Array[Int32], (Int32, Int32)]
+}
+
+///|
+fn NarrowSearch::prepare(rows : Array[Choice]) -> NarrowSearch? {
+  let columns = []
+  let arities = []
+  let seen : Map[Array[Int32], Bool] = Map([])
+  for j in 0..<rows[0].units.length() {
+    let labels : Map[Int32, Int32] = Map([])
+    let partition = rows.map(row => {
+      let units = row.units[j]
+      let label = labels.get_or_default(units, labels.length())
+      labels[units] = label
+      label
+    })
+    if labels.length() > 1 && !seen.contains(partition) {
+      if columns.length() == EXACT_PARTITIONS {
+        return None
+      }
+      seen[partition] = true
+      columns.push(j)
+      arities.push(labels.length())
+    }
+  }
+  // A subgroup can never have more answers per question than its
+  // parent. Precompute the resulting depth floor once for every size.
+  arities.sort()
+  let floor = [0, 0]
+  let mut capacity = 1
+  for depth in 1..<=arities.length() {
+    if capacity == rows.length() {
+      break
+    }
+    capacity = (capacity * arities[arities.length() - depth]).min(rows.length())
+    while floor.length() <= capacity {
+      floor.push(depth)
+    }
+  }
+  Some({ columns, floor, memo: Map([]), })
+}
+
+///|
+/// Every reachable group is the intersection of answers on a path.
+/// Recording *all* constant answers describes the exact same group:
+/// it includes the path constraints, and no member of the group is
+/// excluded. -1 is a wildcard, never a quantity. For each subset of
+/// constant columns the distinct cells are disjoint, so a choice occurs
+/// in at most 2^m cached cells for m representative columns.
+fn NarrowSearch::best(
+  self : NarrowSearch,
+  rows : Array[Choice],
+) -> (Int32, Int32) {
+  let key = self.columns.map(j => {
+    let first = rows[0].units[j]
+    if rows.all(row => row.units[j] == first) {
+      first
+    } else {
+      -1
+    }
+  })
+  if self.memo.get(key) is Some(hit) {
+    return hit
+  }
+  let mut depth = self.columns.length() + 1
+  let mut chosen = -1
+  for i, j in self.columns {
+    if key[i] != -1 {
+      continue
+    }
+    let (buckets, amounts) = group_by_answer(rows, j)
+    let mut cost = 1
+    for value in amounts {
+      let child = buckets[value]
+      if child.length() > 1 {
+        // Even a tie would keep the earlier question.
+        if 1 + self.floor[child.length()] >= depth {
+          cost = depth
+          break
+        }
+        let (below, _) = self.best(child)
+        cost = cost.max(1 + below)
+        if cost >= depth {
+          break
+        }
+      }
+    }
+    if cost < depth {
+      depth = cost
+      chosen = j
+      if depth == self.floor[rows.length()] {
+        break
+      }
+    }
+  }
+  let answer = (depth, chosen)
+  self.memo[key] = answer
+  answer
+}
+
+///|
+priv enum InterviewMode {
+  Balanced
+  Limited(Int32)
+  Partitioned(NarrowSearch)
+}
+
+///|
 fn build_questions(
   rows : Array[Choice],
   lines : Array[String],
   fixed : Array[Int32],
   nodes : Array[VerificationStep],
-  budget : Int32,
+  mode : InterviewMode,
 ) -> Int32 {
   if rows.length() == 1 {
     nodes.push({
@@ -284,17 +401,19 @@ fn build_questions(
     })
     return 0
   }
-  // Zero requests the original strategy. A bounded attempt starts at
-  // a large root, before any node is appended. If no root fits, report
-  // an over-budget cost and leave the tree empty. Below a feasible
-  // root every child fits, so even an exact small subtree is safe.
-  let column = if budget > 0 && rows.length() > EXACT_PANEL {
-    match shallow_split(rows, budget) {
-      None => return budget + 1
-      Some(j) => j
+  // No node is appended before the bounded root is known to fit.
+  // Below it every child fits, including exact small subtrees.
+  let (column, next) = match mode {
+    Limited(budget) if rows.length() > EXACT_PANEL =>
+      match shallow_split(rows, budget) {
+        None => return budget + 1
+        Some(j) => (j, Limited(budget - 1))
+      }
+    Partitioned(panel) => {
+      let (_, j) = panel.best(rows)
+      (j, mode)
     }
-  } else {
-    next_split(rows, fixed)
+    _ => (next_split(rows, fixed), Balanced)
   }
   let (buckets, amounts) = group_by_answer(rows, column)
   amounts.sort()
@@ -308,13 +427,7 @@ fn build_questions(
   let mut worst = 0
   for value in amounts {
     branches.push({ units: value, child: nodes.length(), })
-    let below = build_questions(
-      buckets[value],
-      lines,
-      fixed,
-      nodes,
-      (budget - 1).max(0),
-    )
+    let below = build_questions(buckets[value], lines, fixed, nodes, next)
     worst = worst.max(1 + below)
   }
   worst
@@ -325,7 +438,8 @@ fn build_questions(
 /// plans. Up to 12 distinct choices, the maximum number of questions is
 /// minimum over all adaptive line-quantity interviews. For larger
 /// groups, start with balanced fixed questions. Prove or rule out every
-/// shorter depth up to three. Keep the original tree on equal depth.
+/// shorter depth up to three. Also solve any depth when there are at
+/// most eight distinct nonconstant answer partitions. Retain ties.
 /// No path is longer than the corresponding short fixed list.
 pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
   let plans = self.short_verification_plan()
@@ -346,7 +460,7 @@ pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
       self.lines,
       fixed,
       nodes,
-      0,
+      Balanced,
     )
     let mut lower_bound = if parcel.choices.length() <= EXACT_PANEL {
       worst_questions
@@ -362,7 +476,7 @@ pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
         self.lines,
         fixed,
         candidate,
-        lower_bound,
+        Limited(lower_bound),
       )
       if depth <= lower_bound {
         nodes = candidate
@@ -370,6 +484,24 @@ pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
         break
       }
       lower_bound += 1
+    }
+    // A parcel can have many choices but few genuinely different ways
+    // to split them. Prove the minimum without changing equal-depth trees.
+    if lower_bound < worst_questions &&
+      NarrowSearch::prepare(parcel.choices) is Some(panel) {
+      let (minimum, _) = panel.best(parcel.choices)
+      if minimum < worst_questions {
+        let candidate = []
+        worst_questions = build_questions(
+          parcel.choices,
+          self.lines,
+          fixed,
+          candidate,
+          Partitioned(panel),
+        )
+        nodes = candidate
+      }
+      lower_bound = minimum
     }
     result.push({
       parcel_id: parcel.parcel_id,

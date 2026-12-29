@@ -298,3 +298,119 @@ test "a routing line outside the fixed list resolves 256 choices in two question
     assert_true(tree.identify([group, 1 + i / 17]) == Some(["r\{100+i}"]))
   }
 }
+
+///|
+test "less balanced first split wins even when four questions are necessary" {
+  // The 6/7 split on L102 leaves seven choices needing four more
+  // questions. L100 splits 8/5; both sides need only three more.
+  let t = verify_shallow(
+    [
+      [0, 0, 0, 0, 1],
+      [0, 0, 1, 0, 1],
+      [0, 0, 1, 1, 0],
+      [0, 0, 1, 1, 1],
+      [0, 1, 0, 0, 0],
+      [0, 1, 0, 0, 1],
+      [0, 1, 1, 1, 0],
+      [0, 1, 1, 1, 1],
+      [1, 0, 0, 0, 0],
+      [1, 0, 0, 0, 1],
+      [1, 0, 1, 0, 1],
+      [1, 0, 1, 1, 1],
+      [1, 1, 0, 0, 0],
+    ],
+    4,
+  )
+  assert_true(t.step([]).unwrap().line_id == Some("L100"))
+}
+
+///|
+test "eight partitions fit across 32 lines; a ninth keeps the conservative bound" {
+  // Three tag bits and a blank-or-singleton suffix. On a blank row
+  // the three bits and every suffix question are necessary. Renaming
+  // or complementing a bit does not create an extra partition.
+  for width in [8, 9] {
+    let rows = Array::makei(8 * (width - 2), i => {
+      Array::makei(32, j => {
+        if j == 31 {
+          if i / 8 == width - 3 {
+            1
+          } else {
+            0
+          }
+        } else if j < 3 {
+          (i >> j) & 1
+        } else if j < width - 1 {
+          if i / 8 == j - 2 {
+            1
+          } else {
+            0
+          }
+        } else if j % 2 == 0 {
+          9
+        } else if i % 2 == 1 {
+          3
+        } else {
+          1000000
+        }
+      })
+    })
+    let report = grid_report(rows)
+    let tree = report.verification_trees()[0]
+    assert_true(tree.worst_questions == width && tree.fixed_questions == width)
+    assert_true(tree.optimal == (width == 8))
+    assert_true(tree.lower_bound == (if width == 8 { 8 } else { 6 }))
+    for i, row in rows {
+      let answers = []
+      for _ in 0..<width {
+        guard tree.step(answers).unwrap().line_id is Some(id) else { break }
+        answers.push(row[report.lines.search(id).unwrap()])
+      }
+      assert_true(tree.identify(answers) == Some(["r\{100+i}"]))
+    }
+  }
+}
+
+///|
+test "256 choices: certify six without replacing the equally deep original tree" {
+  // Three base-four digits and a blank or one of three extra items.
+  // Every blank needs all six answers. The arity bound alone gives five.
+  let rows = Array::makei(256, i => {
+    Array::makei(6, j => {
+      if j < 3 {
+        if i / 64 == j + 1 {
+          1
+        } else {
+          0
+        }
+      } else {
+        (i >> ((j - 3) * 2)) & 3
+      }
+    })
+  })
+  let t = verify_shallow(rows, 6)
+  assert_true(t.step([]).unwrap().line_id == Some("L103"))
+}
+
+///|
+test "one missing choice can change whether four questions suffice" {
+  // Every panel has 13 rows: three binary questions cannot suffice;
+  // all five columns always suffice. Decide height four independently.
+  let codes = [1, 3, 5, 6, 7, 8, 9, 14, 15, 16, 17, 21, 23, 24]
+  let mut four = 0
+  for missing in codes {
+    let rows = codes
+      .filter(x => x != missing)
+      .map(x => Array::makei(5, j => (x >> j) & 1))
+    let possible = can_interview(rows, 4)
+    if possible {
+      four += 1
+    }
+    let expected = if possible { 4 } else { 5 }
+    let t = grid_report(rows).verification_trees()[0]
+    assert_true(
+      t.optimal && t.lower_bound == expected && t.worst_questions == expected,
+    )
+  }
+  assert_true(four == 6)
+}

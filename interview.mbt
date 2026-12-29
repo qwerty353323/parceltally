@@ -570,6 +570,93 @@ fn PartitionSearch::binary_overflow(
 }
 
 ///|
+/// Try to disprove a depth on just a few of the remaining choices.
+/// A column's reference answer only needs to be fixed, not correct
+/// or even a majority. Pairwise cancellation favors frequent answers.
+/// One bit per column in a row mask; one bit per row in excluded.
+fn PartitionSearch::packed_overflow(
+  self : PartitionSearch,
+  rows : Array[Choice],
+  key : Array[Int32],
+  depth : Int32,
+) -> Bool {
+  let n = rows.length()
+  if depth < 2 || n > 32 || n <= depth + 1 {
+    return false
+  }
+  let misses = Array::make(n, 0U)
+  let mut excluded = 0U
+  for i, j in self.columns {
+    if key[i] != -1 {
+      continue
+    }
+    let mut base = 0
+    let mut lead = 0
+    for row in rows {
+      if lead == 0 {
+        base = row.units[j]
+      }
+      lead += if row.units[j] == base { 1 } else { -1 }
+    }
+    let mut alt = -1
+    let mut weight = 0
+    for r, row in rows {
+      let amount = row.units[j]
+      if amount != base {
+        misses[r] = misses[r] | (1U << i)
+        if weight == 0 {
+          alt = amount
+        }
+        weight += if amount == alt { 1 } else { -1 }
+      }
+    }
+    // Only the second packing needs a binary subpanel.
+    if n > 2 * depth {
+      for r, row in rows {
+        let amount = row.units[j]
+        if amount != base && amount != alt {
+          excluded = excluded | (1U << r)
+        }
+      }
+    }
+  }
+  // Prefer rows with few disagreements. Both scans are independent;
+  // neither may carry rows into the other's count.
+  for rev in 0..<2 {
+    let mut used = 0U
+    let mut once = 0U
+    let mut twice = 0U
+    let mut one = 0
+    let mut two = 0
+    for pass in 0..<2 {
+      for slot in 0..<n {
+        let r = if rev == 0 { slot } else { n - slot - 1 }
+        let mask = misses[r]
+        if (mask.popcnt() <= 1) != (pass == 0) {
+          continue
+        }
+        if (used & mask) == 0U {
+          used = used | mask
+          one += 1
+        }
+        if (twice & mask) == 0U && (excluded & (1U << r)) == 0U {
+          twice = twice | (once & mask)
+          once = once | mask
+          two += 1
+        }
+      }
+    }
+    // Along the reference path each question removes at most one
+    // packed row, or two in the binary packing. The final question
+    // on that binary subpanel can distinguish at most two survivors.
+    if one > depth + 1 || two > 2 * depth {
+      return true
+    }
+  }
+  false
+}
+
+///|
 priv enum DepthProof {
   Fits
   TooDeep
@@ -597,7 +684,7 @@ fn PartitionSearch::prove(
   if self.rejected.get(key) is Some(limit) && depth <= limit {
     return TooDeep
   }
-  if self.binary_overflow(rows, depth) {
+  if self.binary_overflow(rows, depth) || self.packed_overflow(rows, key, depth) {
     self.rejected[key] = depth
     return TooDeep
   }

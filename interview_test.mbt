@@ -575,3 +575,73 @@ test "an unfinished proof leaves the original interval and witness intact" {
   assert_true(t.fixed_questions == 15 && t.nodes.length() == 239)
   assert_true(t.step([]).unwrap().line_id == Some("L100"))
 }
+
+///|
+test "two extra quantities do not cost an eighth question on a fourteen-line ring" {
+  // The original 14 adjacent pairs already require seven questions.
+  // Two more choices have a distinct answer on line 6.
+  let rows = Array::makei(14, i => {
+    Array::makei(14, j => if j == i || j == (i + 1) % 14 { 1 } else { 0 })
+  })
+  for k in 1..<=2 {
+    let extra = Array::make(14, 0)
+    extra[k] = 1
+    extra[6] = k + 1
+    rows.push(extra)
+  }
+  ignore(verify_tree(rows, 7, 10))
+  // Assign fresh receipt IDs in stride-three order. This changes who
+  // enters each greedy packing without changing the optimum.
+  let mixed = Array::makei(16, i => rows[(3 * i + 2) % 16])
+  ignore(verify_tree(mixed, 7, 10))
+}
+
+///|
+test "a third answer cannot count toward a binary packing" {
+  // Along the blank path, six different singletons force six questions.
+  // Line 4 also permits quantity 2. Keeping that row in a binary
+  // certificate can falsely rule out the feasible six-level tree.
+  let rows = [
+    [0, 0, 0, 0, 0, 1, 0, 0, 1],
+    [0, 0, 0, 1, 0, 0, 0, 0, 0],
+    [0, 0, 0, 1, 0, 0, 0, 1, 0],
+    [0, 0, 0, 0, 1, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 1, 0, 0],
+    [0, 1, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 1, 0, 1],
+    [1, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0, 0, 1, 0],
+    [0, 0, 0, 0, 2, 0, 0, 0, 1],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 1, 1, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 1, 0, 0, 0],
+  ]
+  ignore(verify_tree(rows, 6, 9))
+}
+
+///|
+test "complementary packings close a proof without changing its height" {
+  // Each bit is one line. Neither scan order alone certifies this panel
+  // within the same work allowance.
+  let codes = [33, 68, 288, 2048, 4096, 2, 16, 1280, 513, 72, 1152, 1344, 4]
+  let rows = codes.map(x => Array::makei(13, j => (x >> j) & 1))
+  ignore(verify_tree(rows, 8, 9))
+}
+
+///|
+test "a subgroup with just one extra candidate can still exclude a depth" {
+  let rows = []
+  for j in 1..<=8 {
+    for tag in 0..<=1 {
+      let row = Array::make(9, 0)
+      if j == 4 && tag == 1 {
+        row[3] = 2
+      } else {
+        row[0] = tag
+        row[j] = 1
+      }
+      rows.push(row)
+    }
+  }
+  ignore(verify_tree(rows, 8, 8))
+}

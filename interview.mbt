@@ -208,22 +208,10 @@ fn next_split(rows : Array[Choice], fixed : Array[Int32]) -> Int32 {
 }
 
 ///|
-fn build_questions(
+fn group_by_answer(
   rows : Array[Choice],
-  lines : Array[String],
-  fixed : Array[Int32],
-  nodes : Array[VerificationStep],
-) -> Int32 {
-  if rows.length() == 1 {
-    nodes.push({
-      line_id: None,
-      remaining: 1,
-      branches: [],
-      sources: rows[0].sources.copy(),
-    })
-    return 0
-  }
-  let column = next_split(rows, fixed)
+  column : Int32,
+) -> (Map[Int32, Array[Choice]], Array[Int32]) {
   let buckets : Map[Int32, Array[Choice]] = Map([])
   let amounts = []
   for row in rows {
@@ -236,6 +224,79 @@ fn build_questions(
       }
     }
   }
+  (buckets, amounts)
+}
+
+///|
+/// Can this group be resolved in at most budget questions? Try every
+/// nonconstant line, not just the fixed plan. A root works iff every
+/// unresolved answer group fits the remaining budget. No subset table
+/// here: the caller caps the search at three levels, even for 256 rows.
+fn shallow_split(rows : Array[Choice], budget : Int32) -> Int32? {
+  for j in 0..<rows[0].units.length() {
+    if budget == 1 {
+      let seen : Map[Int32, Bool] = Map([])
+      for row in rows {
+        let x = row.units[j]
+        if seen.contains(x) {
+          break
+        }
+        seen[x] = true
+      }
+      if seen.length() == rows.length() {
+        return Some(j)
+      }
+      continue
+    }
+    let (buckets, amounts) = group_by_answer(rows, j)
+    if amounts.length() <= 1 {
+      continue
+    }
+    let mut fits = true
+    for value in amounts {
+      let child = buckets[value]
+      if child.length() > 1 && shallow_split(child, budget - 1) is None {
+        fits = false
+        break
+      }
+    }
+    if fits {
+      return Some(j)
+    }
+  }
+  None
+}
+
+///|
+fn build_questions(
+  rows : Array[Choice],
+  lines : Array[String],
+  fixed : Array[Int32],
+  nodes : Array[VerificationStep],
+  budget : Int32,
+) -> Int32 {
+  if rows.length() == 1 {
+    nodes.push({
+      line_id: None,
+      remaining: 1,
+      branches: [],
+      sources: rows[0].sources.copy(),
+    })
+    return 0
+  }
+  // Zero requests the original strategy. A bounded attempt starts at
+  // a large root, before any node is appended. If no root fits, report
+  // an over-budget cost and leave the tree empty. Below a feasible
+  // root every child fits, so even an exact small subtree is safe.
+  let column = if budget > 0 && rows.length() > EXACT_PANEL {
+    match shallow_split(rows, budget) {
+      None => return budget + 1
+      Some(j) => j
+    }
+  } else {
+    next_split(rows, fixed)
+  }
+  let (buckets, amounts) = group_by_answer(rows, column)
   amounts.sort()
   let branches = []
   nodes.push({
@@ -247,7 +308,13 @@ fn build_questions(
   let mut worst = 0
   for value in amounts {
     branches.push({ units: value, child: nodes.length(), })
-    let below = build_questions(buckets[value], lines, fixed, nodes)
+    let below = build_questions(
+      buckets[value],
+      lines,
+      fixed,
+      nodes,
+      (budget - 1).max(0),
+    )
     worst = worst.max(1 + below)
   }
   worst
@@ -256,9 +323,9 @@ fn build_questions(
 ///|
 /// Construct adaptive interviews in the same parcel order as the fixed
 /// plans. Up to 12 distinct choices, the maximum number of questions is
-/// minimum over all adaptive line-quantity interviews. Above that, split
-/// on the most balanced fixed question until exact search fits. The
-/// lower bound may still certify optimality if the two bounds meet.
+/// minimum over all adaptive line-quantity interviews. For larger
+/// groups, start with balanced fixed questions. Prove or rule out every
+/// shorter depth up to three. Keep the original tree on equal depth.
 /// No path is longer than the corresponding short fixed list.
 pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
   let plans = self.short_verification_plan()
@@ -273,17 +340,36 @@ pub fn Report::verification_trees(self : Report) -> Array[VerificationTree] {
     }
     let plan = plans[result.length()]
     let fixed = plan.questions.map(q => index[q.line_id])
-    let nodes = []
-    let worst_questions = build_questions(
+    let mut nodes = []
+    let mut worst_questions = build_questions(
       parcel.choices,
       self.lines,
       fixed,
       nodes,
+      0,
     )
-    let lower_bound = if parcel.choices.length() <= EXACT_PANEL {
+    let mut lower_bound = if parcel.choices.length() <= EXACT_PANEL {
       worst_questions
     } else {
       depth_floor(parcel.choices)
+    }
+    // A failed decision rules out this depth for *all* adaptive trees.
+    // Stop as soon as the bounds meet. Never replace an equal-depth tree.
+    while lower_bound < worst_questions && lower_bound <= 3 {
+      let candidate = []
+      let depth = build_questions(
+        parcel.choices,
+        self.lines,
+        fixed,
+        candidate,
+        lower_bound,
+      )
+      if depth <= lower_bound {
+        nodes = candidate
+        worst_questions = depth
+        break
+      }
+      lower_bound += 1
     }
     result.push({
       parcel_id: parcel.parcel_id,

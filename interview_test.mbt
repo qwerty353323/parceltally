@@ -166,3 +166,135 @@ test "depth ties prefer the earliest line even when another label renames the pa
   assert_true(tree.step([1]).unwrap().line_id == Some("L101"))
   assert_true(tree.identify([1, 0]) == Some(["r102"]))
 }
+
+///|
+/// Replay all receipt groups, not just the new root choice.
+fn verify_shallow(
+  rows : Array[Array[Int32]],
+  height : Int32,
+) -> @parceltally.VerificationTree raise {
+  let report = grid_report(rows)
+  let tree = report.verification_trees()[0]
+  assert_true(tree.optimal && tree.lower_bound == height)
+  assert_true(
+    tree.worst_questions == height && tree.fixed_questions == rows[0].length(),
+  )
+  for i, row in rows {
+    let answers = []
+    for _ in 0..<height {
+      guard tree.step(answers).unwrap().line_id is Some(id) else { break }
+      answers.push(row[report.lines.search(id).unwrap()])
+    }
+    assert_true(tree.identify(answers) == Some(["r\{100+i}"]))
+  }
+  tree
+}
+
+///|
+test "thirteen choices: a less balanced first question saves a whole level" {
+  // Worst depths by first question: 4, 4, 3, 3. The first column
+  // minimizes the immediate bucket size (5 vs 8, 7, 7), not the depth.
+  let tree = verify_shallow(
+    [
+      [0, 1, 1, 0],
+      [0, 2, 0, 1],
+      [0, 2, 1, 1],
+      [1, 0, 1, 1],
+      [1, 1, 0, 0],
+      [1, 1, 1, 1],
+      [1, 2, 0, 1],
+      [1, 2, 1, 0],
+      [2, 0, 0, 0],
+      [2, 2, 0, 0],
+      [2, 2, 0, 1],
+      [2, 2, 1, 0],
+      [2, 2, 1, 1],
+    ],
+    3,
+  )
+  assert_true(tree.step([]).unwrap().line_id == Some("L102"))
+}
+
+///|
+test "thirteen choices: different second questions after a shared root" {
+  // No single line has more than four values. Asking L101 makes each
+  // branch distinguishable by a single further (branch-specific) line.
+  let tree = verify_shallow(
+    [
+      [0, 1, 1],
+      [0, 1, 3],
+      [0, 2, 3],
+      [0, 3, 1],
+      [1, 2, 0],
+      [1, 3, 3],
+      [2, 0, 3],
+      [2, 2, 1],
+      [2, 3, 1],
+      [3, 0, 0],
+      [3, 1, 0],
+      [3, 2, 2],
+      [3, 3, 1],
+    ],
+    2,
+  )
+  assert_true(tree.step([]).unwrap().line_id == Some("L101"))
+}
+
+///|
+test "an infeasible third level tightens the bound, preserving the old root" {
+  // The three largest arities allow 3 * 3 * 2 leaves. Still, each
+  // candidate first question has a child that needs three more questions.
+  let tree = verify_shallow(
+    [
+      [0, 0, 1, 0],
+      [0, 1, 0, 0],
+      [0, 1, 1, 0],
+      [0, 2, 0, 1],
+      [1, 0, 0, 1],
+      [1, 0, 1, 0],
+      [1, 1, 0, 0],
+      [1, 1, 0, 1],
+      [1, 1, 1, 1],
+      [1, 2, 1, 0],
+      [2, 0, 0, 0],
+      [2, 0, 1, 1],
+      [2, 1, 0, 1],
+    ],
+    4,
+  )
+  assert_true(tree.step([]).unwrap().line_id == Some("L100"))
+}
+
+///|
+test "a routing line outside the fixed list resolves 256 choices in two questions" {
+  // The last line names the group. Only that group's own line varies
+  // within it; every fixed solution needs those 17 lines. An adaptive
+  // solution asks for the group first, then just its own quantity.
+  let rows = Array::makei(256, i => {
+    Array::makei(18, j => {
+      if j == 17 {
+        i % 17
+      } else if j == i % 17 {
+        1 + i / 17
+      } else {
+        0
+      }
+    })
+  })
+  let report = grid_report(rows)
+  let fixed = report.short_verification_plan()[0]
+  assert_true(fixed.questions.length() == 17)
+  assert_false(fixed.questions.any(q => q.line_id == "L117"))
+  let tree = report.verification_trees()[0]
+  assert_true(
+    tree.optimal && tree.lower_bound == 2 && tree.worst_questions == 2,
+  )
+  assert_true(tree.fixed_questions == 17)
+  assert_true(tree.step([]).unwrap().line_id == Some("L117"))
+  for i in 0..<256 {
+    let group = i % 17
+    let line = "L\{100+group}"
+    assert_true(tree.step([group]).unwrap().line_id == Some(line))
+    assert_true(tree.identify([group, 1 + i / 17]) == Some(["r\{100+i}"]))
+  }
+}

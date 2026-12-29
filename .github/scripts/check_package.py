@@ -38,6 +38,7 @@ def extract(archive, destination):
     files = {"moon.mod", "README.md", "LICENSE"}
     for pattern in ("*.mbt", "moon.pkg", "*.mbti", "bridge/*.mbt", "bridge/*.mbti",
                     "bridge/moon.pkg", "example/*.mbt", "example/*.mbti", "example/moon.pkg",
+                    "example/interview/*.mbt", "example/interview/*.mbti", "example/interview/moon.pkg",
                     "samples/*.json", "tools/*.mjs", "demo/*.mjs", "demo/*.css", "demo/*.html"):
         files.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern) if p.is_file())
     with ZipFile(archive) as z:

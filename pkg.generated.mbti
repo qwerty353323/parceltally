@@ -13,6 +13,12 @@ pub fn reconcile_update(Batch, Array[Receipt]) -> Result[Update, Problem]
 // Errors
 
 // Types and methods
+#derive(Eq, @json.ToJson)
+pub struct AnswerBranch {
+  units : Int32
+  child : Int32
+}
+
 #derive(Eq, @json.FromJson, @json.ToJson)
 pub(all) struct Batch {
   order_id : String
@@ -128,6 +134,7 @@ pub fn Report::choice_support(Self) -> Array[ChoiceSupport]
 pub fn Report::short_verification_plan(Self) -> Array[VerificationPlan]
 pub fn Report::verification_plan(Self) -> Array[VerificationPlan]
 pub fn Report::verification_plan_within(Self, max_per_parcel~ : Int32) -> Result[Array[VerificationPlan], VerificationLimit]
+pub fn Report::verification_trees(Self) -> Array[VerificationTree]
 
 #derive(Eq, @json.ToJson)
 pub struct Scenario {
@@ -179,6 +186,27 @@ pub struct VerificationQuestion {
   left_source : String
   right_source : String
 }
+
+#derive(Eq, @json.ToJson)
+pub struct VerificationStep {
+  line_id : String?
+  remaining : Int32
+  branches : Array[AnswerBranch]
+  sources : Array[String]
+}
+
+#derive(Eq, @json.ToJson)
+pub struct VerificationTree {
+  parcel_id : String
+  revision : Int32
+  fixed_questions : Int32
+  lower_bound : Int32
+  worst_questions : Int32
+  optimal : Bool
+  nodes : Array[VerificationStep]
+}
+pub fn VerificationTree::identify(Self, Array[Int32]) -> Array[String]?
+pub fn VerificationTree::step(Self, Array[Int32]) -> VerificationStep?
 
 // Type aliases
 

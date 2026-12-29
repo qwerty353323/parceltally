@@ -21,6 +21,21 @@ fn document_error(e : DecodeFailure, source : String) -> String {
 /// either document or the combined evidence fails validation.
 #export_name("preview_update")
 pub fn preview_update(prior_text : String, incoming_text : String) -> String {
+  preview(prior_text, incoming_text, false)
+}
+
+///|
+/// Compute interviews on the new report only, never the old revision.
+#export_name("preview_update_with_trees")
+pub fn preview_update_with_trees(
+  prior_text : String,
+  incoming_text : String,
+) -> String {
+  preview(prior_text, incoming_text, true)
+}
+
+///|
+fn preview(prior_text : String, incoming_text : String, trees : Bool) -> String {
   let prior = match decode(prior_text) {
     Err(e) => return document_error(e, "prior")
     Ok(batch) => batch
@@ -36,7 +51,7 @@ pub fn preview_update(prior_text : String, incoming_text : String) -> String {
     }
     Ok(change) => change
   }
-  let result = review_json(change.report, plan=true)
+  let result = review_json(change.report, plan=true, trees~)
   if result is Object(fields) {
     fields["update"] = {
       "before": @json.to_json(change.before),

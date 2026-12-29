@@ -31,6 +31,7 @@
     <button data-case="conflict" aria-pressed="true"><b>01</b><span><em>总数相同，</em>明细冲突</span></button>
     <button data-case="possible" aria-pressed="false"><b>02</b><span>发货与撤销<em>并存</em></span></button>
     <button data-case="corrected" aria-pressed="false"><b>03</b><span>新版更正<em>，旧版晚到</em></span></button>
+    <button data-case="interview" aria-pressed="false"><b>04</b><span><em>四选一，</em>按回答追问</span></button>
   </nav>
   <section class="summary" id="summary" aria-live="polite">
     <div>
@@ -58,6 +59,7 @@
         <button id="download" class="link" type="button">下载核对报告 ↓</button>
       </div>
     </div>
+    <section id="interviews" aria-label="按答案追问" hidden></section>
     <div class="panes">
       <section class="panel" aria-labelledby="comparison-heading">
         <div class="panelhead"><h3 id="comparison-heading">逐行核对</h3><span id="pager"></span></div>

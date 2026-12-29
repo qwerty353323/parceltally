@@ -21,7 +21,19 @@ pub fn review_with_plan(text : String) -> String {
 }
 
 ///|
-fn respond(text : String, details : Bool, plan~ : Bool = false) -> String {
+/// Include an adaptive interview alongside the ordinary fixed plan.
+#export_name("review_with_trees")
+pub fn review_with_trees(text : String) -> String {
+  respond(text, true, plan=true, trees=true)
+}
+
+///|
+fn respond(
+  text : String,
+  details : Bool,
+  plan~ : Bool = false,
+  trees~ : Bool = false,
+) -> String {
   let batch = match decode(text) {
     Err(InputTooLong) => return "{\"error\":\"InputTooLong\"}"
     Err(BadJson) => return "{\"error\":\"BadJson\"}"
@@ -35,13 +47,17 @@ fn respond(text : String, details : Bool, plan~ : Bool = false) -> String {
   let result : Json = match @tally.reconcile(batch) {
     Err(problem) => { "error": @json.to_json(problem) }
     Ok(report) if !details => @json.to_json(report)
-    Ok(report) => review_json(report, plan~)
+    Ok(report) => review_json(report, plan~, trees~)
   }
   result.stringify()
 }
 
 ///|
-fn review_json(report : @tally.Report, plan~ : Bool) -> Json {
+fn review_json(
+  report : @tally.Report,
+  plan~ : Bool,
+  trees~ : Bool = false,
+) -> Json {
   let result : Json = {
     "report": @json.to_json(report),
     "blockers": @json.to_json(report.blocking_set()),
@@ -49,6 +65,9 @@ fn review_json(report : @tally.Report, plan~ : Bool) -> Json {
   }
   if plan && result is Object(fields) {
     fields["plan"] = @json.to_json(report.verification_plan())
+  }
+  if trees && result is Object(fields) {
+    fields["trees"] = @json.to_json(report.verification_trees())
   }
   result
 }

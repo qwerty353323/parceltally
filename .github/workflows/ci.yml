@@ -67,6 +67,8 @@ jobs:
       - name: Run the example and independent evidence oracle
         run: |
           moon run example --target js
+          moon run example/interview --target js
+          moon run example/interview --target wasm-gc
           node tools/check-model.mjs
       - name: Exercise the CLI and build the offline demo
         run: |

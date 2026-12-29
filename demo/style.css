@@ -105,9 +105,9 @@ textarea{width:100%;height:40vh;font:14px/1.55 var(--mono);border:1px solid #bbc
 @media(max-width:680px){
  .top{min-height:60px}.brand{font-size:21px}.local span{display:none}
  .intro{flex-direction:column;margin:22px 0 18px}.intro .primary{width:100%}
- nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
  nav em{display:none}
- nav button{font-size:13px;padding:7px;flex-direction:column;gap:2px;line-height:1.45;justify-content:center}
+ nav button{font-size:13px;padding:7px;flex-direction:row;gap:8px;line-height:1.45;justify-content:center}
  .summary{padding:19px;display:block}.score{margin-top:15px;border-left:0;border-top:1px solid #54756d;flex-direction:row;justify-content:space-between;padding-top:10px}
  .score strong{font-size:24px}.meta{flex-wrap:wrap;gap:6px;margin:14px 0 10px}
  .panelhead,.aside{padding:14px 15px}.legend{padding:13px 14px;gap:10px}.legend small{width:100%}
@@ -149,4 +149,44 @@ textarea{width:100%;height:40vh;font:14px/1.55 var(--mono);border:1px solid #bbc
  .changes,#questions{padding:13px 14px}
  .change-head{gap:6px}
  .change-row{align-items:flex-start;flex-direction:column;gap:1px}
+}
+
+.interview{margin:0 0 14px;border-color:#c4ddce;overflow-wrap:anywhere}
+.interview summary{color:var(--green);padding:12px 20px;background:#f1faf3;border-radius:10px;font-size:14px}
+.interview[open] summary{border-radius:10px 10px 0 0;border-bottom:1px solid var(--edge)}
+.interview summary span{margin-left:18px;color:var(--ink);font-weight:500}
+.interview-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,33%);align-items:center;padding:17px 22px;gap:10px 22px}
+.session{min-width:0}
+.trail,.options,.retrace{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.trail span+span:before{content:"›";margin-right:8px;color:var(--muted)}
+.trail span+span{color:var(--green);font-weight:650}
+.prompt{font-size:19px;color:var(--ink);margin:4px 0 0}
+.options:not(:empty){margin-top:12px}
+.options button,.options select{font-size:14px;max-width:100%;min-height:40px;padding:8px 12px;overflow-wrap:anywhere}
+.options select{border:1px solid #b4c9c1;border-radius:8px;background:white;color:var(--ink)}
+.options .quantity{color:white;background:var(--green);border-color:var(--green)}
+.options .quantity:hover{background:#064f40}
+.retrace{margin-top:11px}
+.retrace button{padding:4px 10px;font-size:13px}
+.interview-note{padding-left:20px;border-left:1px solid var(--edge)}
+.interview-note b{color:var(--green);font-size:14px}
+.read-only{grid-column:1/-1}
+.interview-note{text-align:center}
+.diagram{display:block;margin:0 auto 6px;width:100%;max-width:330px;max-height:190px}
+.diagram text{font:600 13px var(--mono);text-anchor:middle;fill:#46635e}
+.diagram path{stroke:#a8beb7;stroke-width:1.5;fill:none}
+.diagram path+text{paint-order:stroke;stroke:white;stroke-width:5px}
+.diagram rect{fill:#eef5f1;stroke:#cbdcd3}
+.diagram .leaf rect{fill:white}
+.diagram .chosen rect{fill:#086555;stroke:#086555}
+.diagram .chosen rect+text{fill:white}
+.diagram .chosen path{stroke:#08765e;stroke-width:2.6}
+.diagram .chosen path+text{fill:#07594b}
+@media(max-width:780px){
+ .interview summary{padding:10px 14px}
+ .interview summary span{display:block;margin:2px 0 0;font-size:13px}
+ .interview-body{display:block;padding:14px}
+ .interview-note{margin-top:12px;padding:10px 0 0;border:0;border-top:1px solid var(--edge)}
+ .options button{flex:auto}
+ .prompt{font-size:17px}.read-only{margin-top:8px}
 }

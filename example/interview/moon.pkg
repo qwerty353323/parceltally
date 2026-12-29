@@ -1,0 +1,5 @@
+import {
+  "qwerty353323/parceltally" @tally,
+}
+
+pkgtype(kind: "executable")

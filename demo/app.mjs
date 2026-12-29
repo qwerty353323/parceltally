@@ -1,4 +1,4 @@
-import { review_with_plan, preview_update } from '__ENGINE__';
+import { review_with_trees, preview_update_with_trees } from '__ENGINE__';
 const samples = __FIXTURES__;
 const $ = id => document.getElementById(id);
 const empty = id => { const parent = $(id); parent.replaceChildren(); return parent; };
@@ -111,13 +111,134 @@ function renderProof() {
   if (report.replays) add(sources, 'p', '同一回执重复投递 ' + report.replays + ' 次，未重复计入。');
 }
 
+// Draw only compact trees. Long IDs and large fan-outs keep the textual
+// controls; they are never truncated into ambiguous labels.
+function overview(parent, tree) {
+  const {nodes, worst_questions: depth} = tree;
+  if (depth > 3 || nodes[0].remaining > 6 || nodes.some(n =>
+    n.sources.length > 1 || !/^[a-zA-Z0-9_.-]{1,5}$/.test(n.line_id ?? n.sources[0]) ||
+    n.branches.some(e => e.units > 999))) return () => {};
+  function shape(tag, attrs, text) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key,val] of Object.entries(attrs)) el.setAttribute(key, val);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+  const diagram = shape('svg', {viewBox:'0 0 ' + (depth*116+62) + ' ' + (nodes[0].remaining*34),
+    class:'diagram', 'aria-hidden':'true'});
+  const marks = [];
+  let leaf = 0;
+  function place(index, level) {
+    const n = nodes[index], x = 2+116*level;
+    const top = leaf;
+    if (!n.branches.length) leaf++;
+    const children = n.branches.map(e => ({ ...e, y:place(e.child,level+1) }));
+    const y = 17*(top+leaf);
+    for (const e of children) {
+      const branch = shape('g',{});
+      branch.append(shape('path',{d:'M' + (x+58) + ' ' + y + ' H' + (x+70) +
+        ' V' + e.y + ' H' + (x+116)}));
+      branch.append(shape('text',{x:x+93,y:e.y+4}, e.units));
+      marks[e.child].branch = branch;
+      diagram.append(branch);
+    }
+    const label = shape('g',{class:n.branches.length ? 'ask' : 'leaf'});
+    label.append(shape('rect',{x,y:y-12,width:58,height:24,rx:7}),
+      shape('text',{x:x+29,y:y+4},n.line_id ?? n.sources[0]));
+    diagram.append(label);
+    marks[index] = {label};
+    return y;
+  }
+  place(0,0);
+  parent.append(diagram);
+  return path => {
+    const live = new Set([0,...path.map(p => p.child)]);
+    marks.forEach(({label,branch},i) => {
+      label.classList.toggle('chosen',live.has(i));
+      branch?.classList.toggle('chosen',live.has(i));
+    });
+  };
+}
+
+// A path is local to one report and one parcel. The bridge decides which
+// question comes next; this view never merges quantities or edits evidence.
+function renderInterviews() {
+  const panel = empty('interviews');
+  panel.hidden = !current.trees.length;
+  if (panel.hidden) return;
+  for (const [i, tree] of current.trees.entries()) {
+    const path = [];
+    const article = add(panel, 'details', undefined, 'interview');
+    article.open = i === 0;
+    const heading = add(article, 'summary');
+    add(heading, 'b', '按答案追问 · 包裹 ' + tree.parcel_id + ' / 版本 ' + tree.revision);
+    add(heading, 'span', '固定短清单 ' + tree.fixed_questions + ' 问　→　逐步核实最多 ' +
+      tree.worst_questions + ' 问');
+    const body = add(article, 'div', undefined, 'interview-body');
+    const session = add(body, 'div', undefined, 'session');
+    const note = add(body, 'div', undefined, 'interview-note');
+    const showPath = overview(note, tree);
+    add(note, 'b', tree.optimal ? '已保证最坏情况下问得最少' :
+      '最少需要 ' + tree.lower_bound + ' 至 ' + tree.worst_questions + ' 问（最坏情况）');
+    add(body, 'p', '只回答这个包裹的数量。回答不会改变核对结果，也不写入报告。', 'read-only');
+    function show(moveFocus) {
+      showPath(path);
+      session.replaceChildren();
+      const node = tree.nodes[path.at(-1)?.child ?? 0];
+      const trail = add(session, 'div', undefined, 'trail');
+      add(trail, 'span', tree.nodes[0].remaining + ' 份候选');
+      for (const step of path) add(trail, 'span', step.line + ' = ' + (step.units ?? '其他'));
+      const prompt = add(session, 'h4', undefined, 'prompt');
+      prompt.tabIndex = -1;
+      const actions = add(session, 'div', undefined, 'options');
+      if (!node) {
+        prompt.textContent = '没有对应清单，请向来源方索取新的完整回执。';
+      } else if (!node.branches.length) {
+        prompt.textContent = '对应回执：' + node.sources.join(' / ');
+      } else {
+        prompt.textContent = '第 ' + (path.length + 1) + ' 问：' + node.line_id + ' 有几件？';
+        const answer = edge => {
+          path.push({ line: node.line_id, units: edge?.units, child: edge?.child ?? -1 });
+          show(true);
+        };
+        const label = edge => {
+          const next = tree.nodes[edge.child];
+          return edge.units + ' 件 · ' + (next.branches.length ?
+            '剩 ' + next.remaining + ' 份，接着问 ' + next.line_id : '确定一份清单');
+        };
+        if (node.branches.length <= 6) {
+          for (const edge of node.branches) {
+            const b = add(actions, 'button', label(edge), 'quantity');
+            b.onclick = () => answer(edge);
+          }
+        } else {
+          const list = add(actions, 'select');
+          list.setAttribute('aria-label', prompt.textContent);
+          for (const edge of node.branches) add(list, 'option', label(edge));
+          add(actions, 'button', '确认数量', 'quantity').onclick = () => answer(node.branches[list.selectedIndex]);
+        }
+        add(actions, 'button', '其他数量').onclick = () => answer();
+      }
+      if (path.length) {
+        const controls = add(session, 'div', undefined, 'retrace');
+        add(controls, 'button', '退回上一问').onclick = () => { path.pop(); show(true); };
+        if (path.length > 1) {
+          add(controls, 'button', '从头核实').onclick = () => { path.length = 0; show(true); };
+        }
+      }
+      if (moveFocus) prompt.focus();
+    }
+    show(false);
+  }
+}
+
 // Only compare answers against the already projected, whole options from
 // MoonBit. Never feed an interview answer back as a new receipt.
 function renderQuestions() {
   const box = empty('questions');
   box.hidden = !current.plan.length;
   if (box.hidden) return;
-  add(box, 'h4', '到仓库复核，先问什么？');
+  add(box, 'h4', '也可以按固定清单一次核实');
   add(box, 'p', '只填这个包裹的数量，不填整单合计。回答只区分已有记录，不更改核对结果。');
   for (const [i, plan] of current.plan.entries()) {
     const part = add(box, 'details');
@@ -207,6 +328,7 @@ function render(result, sample) {
   $('hits').textContent = r.scenarios.filter(s => s.totals.every((x, i) => x === r.expected[i])).length + ' / ' + n;
   $('order').textContent = (sample ? '示例订单 ' : '订单 ') + r.order_id + '　·　' + r.parcels.length + ' 个包裹　·　' + r.lines.length + ' 条订单行';
   $('raw').textContent = JSON.stringify(result, null, 2);
+  renderInterviews();
   renderTable();
   renderProof();
   renderQuestions();
@@ -215,7 +337,7 @@ function render(result, sample) {
 
 function evaluate(raw, sample, append = false) {
   // Preserve duplicate keys and unrounded numbers in both documents.
-  const result = JSON.parse(append ? preview_update(rawInput, raw) : review_with_plan(raw));
+  const result = JSON.parse(append ? preview_update_with_trees(rawInput, raw) : review_with_trees(raw));
   if ('error' in result) {
     const [code, ...values] = Array.isArray(result.error) ? result.error : [result.error];
     const detail = result.path !== undefined ? ' ' + (result.path || '根节点') : values.join(' / ');

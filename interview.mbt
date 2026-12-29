@@ -643,25 +643,154 @@ fn PartitionSearch::binary_overflow(
 }
 
 ///|
+/// Along the reference path a question removes exactly the rows
+/// that disagree on that column. Rows and columns both fit in 32 bits.
+/// Keep one specific alternative per column: two different non-reference
+/// quantities must not count as a collision.
+priv struct PrefixCover {
+  misses : Array[UInt32]
+  secondary : Array[UInt32]
+  cuts : Array[UInt32]
+  active : UInt32
+  mut remaining : Int32
+}
+
+///|
+/// Return a superset of possible first questions. Follow reference
+/// answers for at most d - 1 questions. A missing branch leaves no
+/// survivors; otherwise a single last question must separate those left.
+/// Any prefix of length d - 1 can only start with one of its members.
+fn PrefixCover::possible_first(
+  self : PrefixCover,
+  rows : UInt32,
+  available : UInt32,
+  depth : Int32,
+  picked : UInt32,
+) -> UInt32 {
+  // A short prefix could leave room for an arbitrary first question.
+  if rows.popcnt() <= depth + 2 {
+    return if depth == 0 { picked } else { self.active }
+  }
+  // Find a subset with a repeated answer for every possible last
+  // question. No witness means no exclusion, not a proof of feasibility.
+  let mut pending = rows
+  let mut covered = 0U
+  let mut seen_base = 0U
+  let mut seen_alt = 0U
+  let mut last = self.active
+  while pending != 0U {
+    let i = pending.ctz()
+    pending = pending & (pending - 1U)
+    let hits = self.misses[i]
+    let base = self.active ^ hits
+    let alt = self.secondary[i]
+    let collision = (seen_base & base) | (seen_alt & alt)
+    last = last ^ (last & collision)
+    covered = covered | hits
+    if last == 0U {
+      break
+    }
+    seen_base = seen_base | base
+    seen_alt = seen_alt | alt
+  }
+  if last != 0U {
+    return if depth == 0 { picked } else { self.active }
+  }
+  if depth == 0 {
+    return 0U
+  }
+  // At least one member of the witness must leave the path. The
+  // order of prefix cuts does not affect survivors. Branch on the
+  // first selected cut in this list, not on the order of questions.
+  let mut choices = covered & available
+  let mut free = available
+  let mut possible = 0U
+  while choices != 0U {
+    guard self.remaining > 0 else { return self.active }
+    self.remaining -= 1
+    let j = choices.ctz()
+    let bit = 1U << j
+    choices = choices ^ bit
+    free = free ^ bit
+    let next_rows = rows ^ (rows & self.cuts[j])
+    possible = possible |
+      self.possible_first(next_rows, free, depth - 1, picked | bit)
+    if possible == self.active {
+      break
+    }
+  }
+  possible
+}
+
+///|
+/// Both arrays are local scratch. Put sparse rows first so the
+/// witness tends to have fewer covering columns.
+fn prefix_exclusions(
+  misses : Array[UInt32],
+  secondary : Array[UInt32],
+  width : Int32,
+  depth : Int32,
+) -> (Bool, UInt32) {
+  let n = misses.length()
+  for i in 1..<n {
+    let mask = misses[i]
+    let alt = secondary[i]
+    let mut j = i
+    while j > 0 && misses[j - 1].popcnt() > mask.popcnt() {
+      misses[j] = misses[j - 1]
+      secondary[j] = secondary[j - 1]
+      j -= 1
+    }
+    misses[j] = mask
+    secondary[j] = alt
+  }
+  let cuts = Array::make(width, 0U)
+  let mut alive = 0U
+  let mut active = 0U
+  for r, mask in misses {
+    alive = alive | (1U << r)
+    active = active | mask
+    let mut bits = mask
+    while bits != 0U {
+      let j = bits.ctz()
+      cuts[j] = cuts[j] | (1U << r)
+      bits = bits & (bits - 1U)
+    }
+  }
+  // At most one extra cut per cell charged to this proof node.
+  let cover : PrefixCover = {
+    misses,
+    secondary,
+    cuts,
+    active,
+    remaining: n * width,
+  }
+  let possible = cover.possible_first(alive, active, depth - 1, 0U)
+  (possible == 0U, active ^ possible)
+}
+
+///|
 /// Try to disprove a depth on just a few of the remaining choices.
 /// A column's reference answer only needs to be fixed, not correct
 /// or even a majority. Pairwise cancellation favors frequent answers.
+/// Return a depth rejection and a mask of impossible first questions.
 /// One bit per column in a row mask; one bit per row in excluded.
-fn PartitionSearch::packed_overflow(
+fn PartitionSearch::prune_questions(
   self : PartitionSearch,
   rows : Array[Choice],
   key : Array[Int32],
   depth : Int32,
-) -> Bool {
+) -> (Bool, UInt32) {
   let n = rows.length()
   if depth < 2 || n <= depth + 1 {
-    return false
+    return (false, 0U)
   }
   // A row mask still has at most 32 bits; a mask of rows would not.
   if n > 32 {
-    return self.binary_overflow(rows, key, depth, true)
+    return (self.binary_overflow(rows, key, depth, true), 0U)
   }
   let misses = Array::make(n, 0U)
+  let secondary = Array::make(n, 0U)
   let mut excluded = 0U
   for i, j in self.columns {
     if key[i] != -1 {
@@ -687,23 +816,21 @@ fn PartitionSearch::packed_overflow(
         weight += if amount == alt { 1 } else { -1 }
       }
     }
-    // Only the second packing needs a binary subpanel.
-    if n > 2 * depth {
-      for r, row in rows {
-        let amount = row.units[j]
-        if amount != base && amount != alt {
-          excluded = excluded | (1U << r)
-        }
+    for r, row in rows {
+      let amount = row.units[j]
+      if amount == alt {
+        secondary[r] = secondary[r] | (1U << i)
+      } else if amount != base {
+        excluded = excluded | (1U << r)
       }
     }
   }
   if packed_masks_overflow(misses, excluded, depth) {
-    return true
+    return (true, 0U)
   }
   // Count a binary panel directly. Only try both scan directions
-  // for small panels with conflicting alternative answers. When
-  // n <= 2d we skipped the check for third answers above.
-  if n <= 2 * depth {
+  // for small panels with conflicting alternative answers.
+  let binary = if n <= 2 * depth {
     false
   } else if excluded == 0U {
     binary_volume_overflow(misses, depth)
@@ -711,6 +838,10 @@ fn PartitionSearch::packed_overflow(
     self.binary_overflow(rows, key, depth, true) ||
     self.binary_overflow(rows, key, depth, false)
   }
+  if binary {
+    return (true, 0U)
+  }
+  prefix_exclusions(misses, secondary, self.columns.length(), depth)
 }
 
 ///|
@@ -759,7 +890,7 @@ fn packed_masks_overflow(
 ///|
 priv enum DepthProof {
   Fits
-  TooDeep
+  TooDeep(Array[Int32])
   Exhausted
 }
 
@@ -782,14 +913,16 @@ fn PartitionSearch::prove(
     return Fits
   }
   if self.rejected.get(key) is Some(limit) && depth <= limit {
-    return TooDeep
+    return TooDeep(key)
   }
-  if self.packed_overflow(rows, key, depth) {
+  let (impossible, skip) = self.prune_questions(rows, key, depth)
+  if impossible {
     self.rejected[key] = depth
-    return TooDeep
+    return TooDeep(key)
   }
+  let mut blocked = skip
   for i, j in self.columns {
-    if key[i] != -1 {
+    if key[i] != -1 || (blocked & (1U << i)) != 0U {
       continue
     }
     let (buckets, amounts) = group_by_answer(rows, j)
@@ -812,7 +945,15 @@ fn PartitionSearch::prove(
       if child.length() > 1 {
         match self.prove(child, depth - 1) {
           Exhausted => return Exhausted
-          TooDeep => {
+          TooDeep(child_key) => {
+            // A failed group would stay together in one branch of
+            // any question it answers identically. The same depth
+            // cannot work for a superset of that group either.
+            for col, value in child_key {
+              if value != -1 {
+                blocked = blocked | (1U << col)
+              }
+            }
             fits = false
             break
           }
@@ -826,7 +967,7 @@ fn PartitionSearch::prove(
     }
   }
   self.rejected[key] = depth
-  TooDeep
+  TooDeep(key)
 }
 
 ///|
@@ -850,7 +991,7 @@ fn PartitionSearch::minimum(
     match self.prove(rows, depth) {
       Exhausted => return None
       Fits => return Some(depth)
-      TooDeep => continue
+      TooDeep(_) => continue
     }
   }
   Some(upper)

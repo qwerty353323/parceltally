@@ -712,3 +712,89 @@ test "two unusual quantities: six questions suffice instead of eight" {
   ]
   ignore(verify_tree(rows, 6, 10))
 }
+
+///|
+test "ruling out the first three lines saves a seventh question" {
+  // If the first question is L100, L101, L102 or L108, the best
+  // remaining tree needs six more levels. L103 needs only five.
+  let rows = [
+    [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0],
+    [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 2, 0, 1, 0, 0, 1, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0],
+    [0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0],
+    [0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0],
+    [0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0],
+  ]
+  let t = verify_tree(rows, 6, 10)
+  assert_true(t.step([]).unwrap().line_id == Some("L103"))
+  // A one-to-one relabeling preserves the answer partitions.
+  let relabeled = rows.map(row => row.map(v => 1000000 - v))
+  ignore(verify_tree(relabeled, 6, 10))
+}
+
+///|
+test "changing the first line avoids an eighth question" {
+  // The old root L110 and the first line L100 both require eight
+  // levels. Every other first line admits a seven-level tree.
+  let rows = [
+    [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1],
+    [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+    [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0],
+    [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0],
+    [0, 1, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+    [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0],
+    [0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1],
+  ]
+  let t = verify_tree(rows, 7, 8)
+  assert_true(t.step([]).unwrap().line_id == Some("L101"))
+}
+
+///|
+test "a partial prefix exclusion can close a seven-level proof" {
+  // One bit per line. The entry on line L104 is the only third quantity.
+  let codes = [
+    4128, 144, 4096, 132, 2056, 288, 3074, 2120, 1538, 768, 12, 208, 4129, 257, 1536,
+    4, 4116, 18,
+  ]
+  let rows = codes.map(x => Array::makei(13, j => (x >> j) & 1))
+  rows[16][4] = 2
+  ignore(verify_tree(rows, 7, 10))
+}
+
+///|
+test "reusing a failed group closes the bound on sparse binary receipts" {
+  // One bit per line. The initial tree is already shortest. Only its certificate changes.
+  let codes = [
+    8448, 12, 3, 34, 1536, 80, 514, 72, 8208, 20480, 33, 2080, 2056, 4104, 768, 2048,
+    1152, 10, 8704,
+  ]
+  let rows = codes.map(x => Array::makei(15, j => (x >> j) & 1))
+  ignore(verify_tree(rows, 8, 10))
+}
+
+///|
+test "only the thirty-second line can start the five-question tree" {
+  // One bit per receipt. Asking any of the 31 pair questions first
+  // needs at least six levels. The last column uses the top mask bit.
+  let cols = [
+    10, 272, 640, 16386, 12288, 80, 1032, 24, 576, 40, 32896, 2056, 16896, 8704,
+    34816, 36, 2052, 514, 18432, 2050, 20, 2112, 4128, 32784, 18, 520, 20480, 1028,
+    4104, 16400, 1056, 29262,
+  ]
+  let rows = Array::makei(16, i => cols.map(c => (c >> i) & 1))
+  let t = verify_tree(rows, 5, 12)
+  assert_true(t.step([]).unwrap().line_id == Some("L131"))
+}
